@@ -1749,7 +1749,7 @@ def selftest(iso: Optional[str]) -> int:
         with tempfile.TemporaryDirectory() as td:
             js = Path(td) / "page.js"
             js.write_text("\n;\n".join(re.findall(r"<script[^>]*>(.*?)</script>", page_s, re.S)), encoding="utf-8")
-            r = subprocess.run([node, "--check", str(js)], capture_output=True, text=True)
+            r = subprocess.run([node, "--check", str(js)], capture_output=True, text=True, encoding="utf-8")
             check(r.returncode == 0, "the page script parses (node --check)" + ("" if r.returncode == 0 else ": " + r.stderr.strip()[:300]))
             rules = page_s[page_s.index("const TIGHT_SCRIPTS"):page_s.index("function tightOf(")] \
                 + re.search(r"function tightOf\(t, l\) \{.*?\}\n", page_s, re.S).group(0) \
@@ -1757,7 +1757,7 @@ def selftest(iso: Optional[str]) -> int:
                   "tightOf({script: 'Arab', tight: false}, {tight: true}), tightOf({script: 'Latn'}, {tight: false}), " \
                   "tightOf({script: 'Nkoo'}, {}), tightOf({script: 'Latn', tight: true}, {})]))"
             (Path(td) / "rules.js").write_text(rules, encoding="utf-8")
-            r = subprocess.run([node, str(Path(td) / "rules.js")], capture_output=True, text=True)
+            r = subprocess.run([node, str(Path(td) / "rules.js")], capture_output=True, text=True, encoding="utf-8")
             got = json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else None
             check(got == [True, False, False, True, True],
                   f"letters touch on the page: the project's setting first, else the language's default ({got})")
@@ -1776,7 +1776,7 @@ def selftest(iso: Optional[str]) -> int:
                     "pick(he); out.push([w.target.align === undefined, alignOf(w.target), w.target.code]);\n" \
                     "console.log(JSON.stringify(out));\n"
                 (Path(td) / "pick.js").write_text(prog, encoding="utf-8")
-                r = subprocess.run([node, str(Path(td) / "pick.js")], capture_output=True, text=True)
+                r = subprocess.run([node, str(Path(td) / "pick.js")], capture_output=True, text=True, encoding="utf-8")
                 got = json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else r.stderr.strip()[:300]
                 check(got == [[True, "left"], ["right", "right", "f.ttf"], [True, "left", "he"]],
                       f"Language setup: picking Arabic sets no alignment (left); a project's own right alignment is "
