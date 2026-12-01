@@ -69,8 +69,18 @@ What a new-script build does (one pass, every family, deterministic):
 5. Tag-font rows (title ribbons, ``PrintTagFont``) have only A-Z a-z 0-9
    ``: / . -``: a non-Latin letter there is refused with the row id.
 
+Joining letters: the printer draws a blank column each side of every
+proportional glyph (``glyphs.py``), so joined Arabic letters show a 2 px gap.
+A target with ``tight`` (the default for the scripts in ``TIGHT_SCRIPTS``)
+asks the font which sides of each glyph join a neighbour
+(``langpack.HBShaper.joins``) and puts the ink of those sides on the drawn
+edge column. The preview and the build go through the same ``_plan_field``,
+so they draw the same thing. Glyphs that overflow into kanji cells (drawn
+whole, 20 px), the 10 px battle grid and the fixed 10 px boxes of a mail
+body cannot join: their pitch is not set by the metrics.
+
 Nothing derived is stored: the project holds only ``target`` (code, kind,
-script, rtl, font path, face, sizes, align, wrap); the glyph set is
+script, rtl, font path, face, sizes, align, wrap, tight); the glyph set is
 regenerated from the logical text on every build, so a build is
 reproducible from the project and the font.
 
@@ -296,6 +306,12 @@ _RAW = [
 
 # right-to-left scripts (used for custom "other" targets too)
 RTL_SCRIPTS = {"Arab", "Hebr", "Syrc", "Thaa", "Nkoo", "Adlm", "Mand", "Samr", "Rohg"}
+
+# Scripts whose letters join (a joining stroke, or the Devanagari/Bengali/Gurmukhi
+# headline): their targets default to "tight". The printer (xglFontFlushCore) draws a
+# blank column each side of every proportional glyph, so without it every join shows
+# a 2 px gap. Seen in PCSX2 on 2026-11-28: Arabic and N'Ko, with the gap and joined.
+TIGHT_SCRIPTS = {"Arab", "Syrc", "Nkoo", "Adlm", "Mand", "Rohg", "Mong", "Deva", "Beng", "Guru"}
 
 
 def _native_both(ch: str) -> bool:
@@ -537,7 +553,7 @@ def profile(code: str) -> Optional[dict]:
 # ---------------------------------------------------------------------------
 _TARGET_KEYS = {
     "code": str, "kind": str, "script": str, "language": str, "rtl": bool, "font": str,
-    "face": int, "px": float, "baseline": int, "xscale": float, "align": str, "wrap": int,
+    "face": int, "px": float, "baseline": int, "xscale": float, "align": str, "wrap": int, "tight": bool,
     "battle_font": str, "battle_face": int, "battle_px": float, "battle_baseline": int,
     "battle_xscale": float,
 }
@@ -554,10 +570,19 @@ def normalise_target(t: dict) -> dict:
     font      path of the TrueType/OpenType font new glyphs are drawn from
     face      face index inside a .ttc (default 0)
     px, baseline, xscale   glyph size, baseline row, horizontal squeeze
-              (defaults: RENDER[script])
-    align     "left" | "right" (right needs a wrap width; RTL dialogue)
+              (defaults: RENDER[script]; a Latin-script target that names
+              neither px nor baseline is sized from the disc's own letters,
+              ``latin_fit``)
+    align     "left" (the default, also for right-to-left languages) |
+              "right": right-to-left lines are padded with spaces up to the
+              wrap width. Only when the project asks for it: the padding
+              makes the script files bigger, and one scene's file can hold
+              184,320 bytes (``txfam_evt.SCRIPT_ROOM``). A container the
+              build has to move plays since 2026-11-30 (``repack.py``)
     wrap      px to wrap translated lines at (0 = leave wrapping to the game;
               default: 0 for left-to-right, the row's guide / 370 px for RTL)
+    tight     joining letters touch (default: on for the scripts in
+              TIGHT_SCRIPTS). Preview and build both read it.
     battle_font, battle_face, battle_px, battle_baseline, battle_xscale
               the same for the battle HUD grid (default: font/face, 13 px)
     """
@@ -624,7 +649,12 @@ def resolve_target(project: dict) -> dict:
          "px": given.get("px", render["px"]), "baseline": given.get("baseline", render["baseline"]),
          "xscale": given.get("xscale", render["xscale"]),
          "align": given.get("align", "left"), "wrap": given.get("wrap"),
+         "tight": given.get("tight", script in TIGHT_SCRIPTS),
          "name": prof.get("name") or code or "?"}
+    if script == "Latn" and "px" not in given and "baseline" not in given:
+        t["fit"] = "latin"                  # sized to the disc's own Latin letters, per game font (latin_fit)
+        if "xscale" in given:
+            t["fit_width"] = False          # the project names its own width: the fit sets size and baseline only
     t["battle_font"] = given.get("battle_font", t["font"])
     t["battle_face"] = given.get("battle_face", t["face"] if "battle_font" not in given else 0)
     for k, v in BATTLE_RENDER.items():
@@ -1074,6 +1104,10 @@ class GlyphPlan:
                txcodec.glyph_char codes (feed to the families inside
                ``txcodec.glyph_codes()``); rows that need no glyph unchanged
     glyphset   glyphs.GlyphSet of the field fonts (None if no field glyphs)
+    face_sets  {} or {"font0": GlyphSet, "font1": GlyphSet}: a Latin-script
+               plan sized by ``latin_fit`` has one set per game font (the same
+               cells and codes, each font's own bitmaps and metrics);
+               ``glyphset`` is then font1's
     stat_xtx   new yamamoto\\stat\\stat.xtx bytes, or None
     ovl_raw    {("OV01.OVL", 0xA46AF8): new battle byte table} or {}
     report     counts for the log / summary
@@ -1082,16 +1116,19 @@ class GlyphPlan:
     def __init__(self):
         self.edits: Dict[str, str] = {}
         self.glyphset = None
+        self.face_sets: Dict[str, object] = {}
         self.stat_xtx: Optional[bytes] = None
         self.ovl_raw: Dict[Tuple[str, int], bytes] = {}
         self.report: Dict[str, object] = {}
 
     def apply_font(self, font, face: str):
         """Copy of ``font`` (font0 or font1, after the accent fixes) with the
-        new glyphs drawn (both faces get the same slots and cells)."""
+        new glyphs drawn (both faces get the same slots and cells; a plan
+        sized by ``latin_fit`` draws each face's own bitmaps)."""
         f = tc._copy_font(font)
-        if self.glyphset is not None:
-            self.glyphset.apply(f)
+        gs = self.face_sets.get(face) or self.glyphset
+        if gs is not None:
+            gs.apply(f)
         return f
 
 
@@ -1189,17 +1226,168 @@ def _field_codes(ch: str, face: str) -> List[int]:
     return [(b[0] << 8) | b[1]] if len(b) == 2 else []
 
 
+# Latin letters added to the game's own Latin (Polish ł ą ę, Czech ř ě, Turkish ğ ş):
+# the size, baseline and width that make them sit like the disc's letters, measured
+# from the disc's fonts. The idea is the Episode II and III kits' (2026-11-28), with
+# one difference: this game draws text with two fonts whose Latin letters differ.
+# In font1 (field window, menus, U.M.N.; thin) the solid ink of x is on rows 9-19 and
+# 7 columns wide. In font0 (cutscene subtitles; bold) it is on rows 11-19 and 10
+# columns wide, with a faint row above and below. RENDER["Latn"] (21 px on row 20,
+# squeezed to 0.62) suits font1 with Arial; in font0 the same letters stood 2 px
+# taller than their neighbours and half as wide. So the fit is per game font, and a
+# fitted plan holds one glyph set per font (same cells and codes, own bitmaps and
+# metrics).
+_LATIN_FIT: Dict[tuple, dict] = {}
+_FIT_PX = (10.0, 22.0)      # em sizes a fit may ask for: over 22 px the accents of capitals leave the cell's top
+_FIT_XSCALE = (0.3, 1.5)    # the range normalise_target allows a project
+
+
+def _x_box(font_path: str, face: int = 0) -> Optional[Tuple[float, float]]:
+    """(x-height, ink width of the letter x) of a font, as parts of its em. The
+    x-height is OS/2 sxHeight, else the top of its x; the width is the outline's."""
+    try:
+        import logging
+        from fontTools.pens.boundsPen import BoundsPen
+        from fontTools.ttLib import TTFont
+        logging.getLogger("fontTools").setLevel(logging.ERROR)     # (some system fonts have odd dates)
+        ft = TTFont(str(font_path), fontNumber=int(face or 0), lazy=True)
+        em = float(ft["head"].unitsPerEm)
+        gs, name = ft.getGlyphSet(), (ft.getBestCmap() or {}).get(ord("x"))
+        if not name or em <= 0:
+            return None
+        pen = BoundsPen(gs)
+        gs[name].draw(pen)
+        if not pen.bounds:
+            return None
+        xh = float(getattr(ft["OS/2"], "sxHeight", 0) or 0) if "OS/2" in ft else 0.0
+        if xh <= 0:
+            xh = float(pen.bounds[3])
+        w = float(pen.bounds[2] - pen.bounds[0])
+        return (xh / em, w / em) if xh > 0 and w > 0 else None
+    except Exception:                                    # noqa: BLE001 - a font fontTools cannot read: no fit
+        return None
+
+
+def _xheight_ratio(font_path: str, face: int = 0) -> Optional[float]:
+    """x-height of a font as a part of its em (OS/2 sxHeight, else the top of its x)."""
+    box = _x_box(font_path, face)
+    return box[0] if box else None
+
+
+def _disc_x(font) -> Optional[Tuple[int, int, int]]:
+    """(first row, last row, columns) of the solid ink of the letter x in a game
+    font (``font.Font``): pixels of level 2 or 3. Level 1 is the faint edge font0
+    has above and below every letter."""
+    img = font.cell(fontmod.glyph_cell(fontmod.ascii_to_code(ord("x"))))
+    rows = [y for y, row in enumerate(img) if any(v >= 2 for v in row)]
+    cols = [x for x in range(fontmod.CELL_W) if any(row[x] >= 2 for row in img)]
+    if not rows or not cols:
+        return None
+    return rows[0], rows[-1], cols[-1] - cols[0] + 1
+
+
+def latin_fit(retail: str, font_path: str, face: int = 0) -> Optional[dict]:
+    """{"font0": {"px", "baseline", "xscale"}, "font1": {...}}: the em size,
+    baseline row and horizontal squeeze that make a Latin letter drawn from
+    ``font_path`` (face index ``face`` of a .ttc) sit like the disc's own letters
+    in each game font: the x-height, baseline row and width of that font's x.
+    USA disc with Arial: font0 17.25 px on row 20 at 1.19, font1 21.25 px on row
+    20 at 0.68. The size stays inside ``_FIT_PX``. None when the disc's fonts or
+    the font file cannot be measured; that is not remembered, so the next call
+    measures again."""
+    if not retail or not font_path:
+        return None
+
+    def stamp(p):
+        try:
+            st = os.stat(str(p))
+            return (st.st_size, st.st_mtime_ns)
+        except OSError:
+            return None
+    key = (str(retail), stamp(retail), str(font_path), stamp(font_path), int(face or 0))
+    if key in _LATIN_FIT:
+        return {f: dict(v) for f, v in _LATIN_FIT[key].items()}
+    out: Optional[dict] = None
+    try:
+        box = _x_box(font_path, face)
+        fonts = tc.load_fonts(retail)
+        if box:
+            ratio, wratio = box
+            out = {}
+            for gface in (tc.FONT0, tc.FONT1):
+                got = _disc_x(fonts[gface])
+                if got is None:
+                    out = None
+                    break
+                top, bottom, cols = got
+                xh = bottom - top + 1
+                if not (4 <= xh <= 16 and bottom + 1 <= 23):
+                    out = None
+                    break
+                px = min(_FIT_PX[1], max(_FIT_PX[0], round(xh / ratio * 4) / 4))
+                xs = min(_FIT_XSCALE[1], max(_FIT_XSCALE[0], round(cols / (wratio * px), 2)))
+                out[gface] = {"px": px, "baseline": bottom + 1, "xscale": xs}
+    except Exception:                                    # noqa: BLE001 - no fit: the target's own size
+        out = None
+    if out:                             # (a failure may be a passing one: measured again next time)
+        _LATIN_FIT[key] = out
+        return {f: dict(v) for f, v in out.items()}
+    return None
+
+
+def _glyph_as(shaper, r, key: str):
+    """The glyph of ``key`` (a key ``shaper`` made) drawn by ``r``, another
+    ``glyphs.TTFRenderer`` of the same font at another size. A glyph wider than a
+    proportional slot's 18 columns is squeezed until it fits, so a key lands in
+    the same kind of cell in both game fonts."""
+    from glyphs import MAX_PROP_INK
+    r0 = shaper.r
+    kind, _, rest = key.partition(":")
+
+    def draw():
+        if kind == "g":
+            return r.render_gid(int(rest.rsplit(":", 1)[1]))
+        if kind == "c":
+            parts = shaper._parts.get(key)
+            if parts is None:
+                parts = []
+                for p in rest.split(":", 1)[1].split(";"):
+                    gid, _, off = p.partition("@")
+                    dx, dy = off.split(",")
+                    parts.append((int(gid), float(dx), float(dy)))
+            fx, fy = r.sx / r0.sx, r.scale / r0.scale      # the key's offsets are pixels at the shaper's size
+            return r.render_cluster([(gid, dx * fx, dy * fy) for gid, dx, dy in parts], key)
+        return r.render_text(rest, key)
+    g = draw()
+    keep = (r.xscale, r.sx)
+    try:
+        for _ in range(8):
+            if g.ink_width <= MAX_PROP_INK:
+                break
+            f = MAX_PROP_INK / (g.ink_width + 1.0)
+            r.xscale, r.sx = r.xscale * f, r.sx * f
+            g = draw()
+    finally:
+        r.xscale, r.sx = keep
+    g.key = key
+    return g
+
+
 def _plan_field(plan: GlyphPlan, target: dict, frows, usage: Usage, fonts, log,
-                keep=()) -> None:
+                keep=(), fit: Optional[dict] = None) -> None:
     """``frows``: edited field rows that need a glyph; ``keep``: the other
     edited field rows (no new glyph). The cells both draw natively are
-    reserved, as are the cells retail text draws (``usage``)."""
+    reserved, as are the cells retail text draws (``usage``). ``fit``:
+    ``latin_fit``'s answer for a Latin-script target that names no size; the new
+    letters are then drawn once per game font, each at that font's size."""
     import langpack
     from glyphs import GlyphSet, TTFRenderer
     kind, rtl = target["kind"], bool(target["rtl"])
+    tight = bool(target.get("tight"))
     renderer = TTFRenderer(target["font"], target["px"], target["baseline"], target["face"],
                            xscale=target["xscale"])
-    shaper = langpack.HBShaper(renderer, target["script"] or None, target["language"] or None)
+    shaper = langpack.HBShaper(renderer, target["script"] or None, target["language"] or None,
+                               tight=tight)
     gs = GlyphSet(f"{target['font']}#{target['face']}")
     natives = {face: native_predicate(kind, tc.FIELD, face) for face in (tc.FONT0, tc.FONT1)}
 
@@ -1249,8 +1437,20 @@ def _plan_field(plan: GlyphPlan, target: dict, frows, usage: Usage, fonts, log,
                           f"letters of: {sorted(shaper.notdef)[:6]}")
     order = sorted(counts, key=lambda k: (-counts[k], k))
     t = time.time()
-    for k in order:
-        gs.add(shaper.glyph(k))
+    face_sets: Dict[str, object] = {}
+    if fit:
+        # added Latin letters: one bitmap per game font, each at the size of that font's own letters
+        for face in (tc.FONT0, tc.FONT1):
+            fr = TTFRenderer(target["font"], fit[face]["px"], fit[face]["baseline"], target["face"],
+                             xscale=fit[face]["xscale"])
+            fs = GlyphSet(gs.source)
+            for k in order:
+                fs.add(_glyph_as(shaper, fr, k))
+            face_sets[face] = fs
+        gs = face_sets[tc.FONT1]
+    else:
+        for k in order:
+            gs.add(shaper.glyph(k))
     # cells still in use: retail text, and the native letters of this translation
     res_prop = set(usage.prop) | keep_usage.prop
     res_wide = set(usage.wide) | keep_usage.wide
@@ -1262,14 +1462,23 @@ def _plan_field(plan: GlyphPlan, target: dict, frows, usage: Usage, fonts, log,
             elif (code >> 8) < 0xD0:
                 res_wide.add(fontmod.cell_of_code(code))
     from glyphs import GlyphError
+    # tight: the sides where the font joins each glyph to its neighbour (HBShaper.joins)
+    sides = {k: langpack._side_text(shaper.joins.get(k, 0)) for k in order} if tight else False
     try:
-        gs.allocate(order, keep_latin=True, wide_only=(kind == "japanese"),
-                    reserved_prop=res_prop, reserved_wide=res_wide,
-                    wide_from_end=(kind == "japanese"))
+        for one in (list(face_sets.values()) or [gs]):
+            one.allocate(order, keep_latin=True, wide_only=(kind == "japanese"),
+                         reserved_prop=res_prop, reserved_wide=res_wide,
+                         wide_from_end=(kind == "japanese"), tight=sides)
     except GlyphError as e:
         raise TargetError(f"the fonts have no room left: {e} ({len(order)} glyphs needed)")
+    if face_sets:
+        a, b = face_sets[tc.FONT0].slots, face_sets[tc.FONT1].slots
+        odd = [k for k in order if (a[k]["tier"], a[k]["cell"], a[k]["code"]) != (b[k]["tier"], b[k]["cell"], b[k]["code"])]
+        if odd:
+            raise TargetError(f"internal: {len(odd)} glyph(s) got different cells in font0 and font1 ({odd[:3]})")
     tiers = Counter(v["tier"] for v in gs.slots.values())
     plan.glyphset = gs
+    plan.face_sets = face_sets
     plan.report.update({"field_glyphs": len(order), "prop_slots": tiers.get("prop", 0),
                         "wide_cells": tiers.get("wide", 0),
                         "reserved_prop": len(res_prop), "reserved_wide": len(res_wide)})
@@ -1277,6 +1486,11 @@ def _plan_field(plan: GlyphPlan, target: dict, frows, usage: Usage, fonts, log,
         f"{tiers.get('prop', 0)} proportional slots, {tiers.get('wide', 0)} kanji cells "
         f"(kept {len(res_prop)} slots and {len(res_wide)} kanji cells in use; "
         f"rendered in {time.time() - t:.1f} s)")
+    if tight:
+        n = Counter(v.get("tight", "") for v in gs.slots.values() if v["tier"] == "prop")
+        plan.report.update({"tight": True, "tight_both": n["lr"], "tight_left": n["l"], "tight_right": n["r"],
+                            "tight_none": n[""]})
+        log(langpack.tight_report(gs, order))
     # encode every field row with the patched faces' metrics
     for face in (tc.FONT0, tc.FONT1):
         pf = plan.apply_font(fonts[face], face)
@@ -1287,10 +1501,14 @@ def _plan_field(plan: GlyphPlan, target: dict, frows, usage: Usage, fonts, log,
             width = target.get("wrap")
             if width is None:
                 width = (row.get("px") or (DIALOGUE_WRAP if ctl == "evt" else 0)) if rtl else 0
-            enc = _GlyphEncoder(gs, shaper, pf, rtl, width=int(width or 0),
+            enc = _GlyphEncoder(face_sets.get(face, gs), shaper, pf, rtl, width=int(width or 0),
                                 align=target.get("align", "left"),
                                 native=natives[face], native_width=nwidth(face))
             plan.edits[rid] = _encode_with(enc, text, ctl, rtl)
+    if rtl and target.get("align") == "right":
+        log("caution: this project asks for right alignment (\"align\": \"right\"), which pads right-to-left "
+            "lines with spaces, so the script files grow. The script file of one scene can hold 184,320 bytes; "
+            "the build stops and names the scene when one goes over.")
 
 
 def _battle_runs(text: str, native) -> List[Tuple[bool, str]]:
@@ -1472,7 +1690,21 @@ def plan_glyphs(retail: str, target: dict, rows: Dict[str, dict], edits: Dict[st
         usage = retail_usage(retail, log)
     fonts = tc.load_fonts(retail)
     if frows:
-        _plan_field(plan, target, frows, usage, fonts, log, keep=fkeep)
+        fit = None
+        if target.get("fit") == "latin" and target.get("font"):
+            fit = latin_fit(retail, target["font"], int(target.get("face") or 0))
+            if fit:
+                if target.get("fit_width") is False:
+                    for f in fit.values():
+                        f["xscale"] = target["xscale"]
+                plan.report["latin_fit"] = fit
+                log("added Latin letters are sized to the disc's own: " + "; ".join(
+                    f"{face} {f['px']:g} px on row {f['baseline']}, width x{f['xscale']:g}"
+                    for face, f in sorted(fit.items())))
+            else:
+                log(f"note: the disc's letters or {Path(target['font']).name} could not be measured; new "
+                    f"letters are drawn at {target['px']:g} px on row {target['baseline']}")
+        _plan_field(plan, target, frows, usage, fonts, log, keep=fkeep, fit=fit)
     if brows:
         _plan_battle(plan, target, brows, usage, retail, log, keep=bkeep)
     return plan
@@ -1576,6 +1808,26 @@ def selftest(iso: str, out: Optional[str] = None) -> int:
     expect(tgt["kind"] == "script" and tgt["script"] == "Cyrl" and tgt["px"] == 21.0
            and tgt["battle_font"] == "/x.ttf", "resolve ru")
     expect(resolve_target({"language": "xx"})["kind"] == "builtin", "unknown code -> builtin")
+    # right-to-left languages are left-aligned unless the project asks for "align": "right"
+    al = {c: resolve_target({"language": c, "target": {"code": c, "font": "/x.ttf"}})["align"]
+          for c in ("ar", "fa", "he", "nqo", "ru")}
+    expect(set(al.values()) == {"left"}
+           and resolve_target({"language": "ar", "target": {"code": "ar", "align": "right"}})["align"] == "right"
+           and resolve_target({"language": "nqo", "target": {"code": "nqo", "align": "left"}})["align"] == "left",
+           f"align is left by default for right-to-left targets and right only when the project says so ({al})")
+    # added Latin letters: a Latin-script target that names no size is sized from the disc (latin_fit)
+    fits = {name: resolve_target({"language": c, "target": dict({"code": c}, **extra)})
+            for name, c, extra in (("pl", "pl", {}), ("pl px", "pl", {"px": 18}), ("pl baseline", "pl", {"baseline": 19}),
+                                   ("pl xscale", "pl", {"xscale": 0.7}), ("ru", "ru", {}), ("ar", "ar", {}))}
+    expect(fits["pl"].get("fit") == "latin" and "fit_width" not in fits["pl"]
+           and "fit" not in fits["pl px"] and "fit" not in fits["pl baseline"]
+           and fits["pl xscale"].get("fit") == "latin" and fits["pl xscale"].get("fit_width") is False
+           and "fit" not in fits["ru"] and "fit" not in fits["ar"],
+           "added Latin letters are sized to the disc's letters unless the project names px or baseline "
+           "(a project's own xscale is kept); other scripts keep their own size")
+    expect(latin_fit("", "/x.ttf") is None and latin_fit(iso, "") is None
+           and latin_fit(iso, "/no/such/font.ttf") is None and not any(k[2] == "/no/such/font.ttf" for k in _LATIN_FIT),
+           "latin_fit: no disc or no readable font gives no fit, and that answer is not remembered")
     for bad in ({"kind": "klingon"}, {"px": "big"}, {"align": "centre"}, {"face": -1}):
         try:
             normalise_target(bad)
@@ -1682,6 +1934,200 @@ def selftest(iso: str, out: Optional[str] = None) -> int:
         expect(enc.startswith("/[color(0x329bbe)]") and enc.endswith("/[color(0x808080)]"),
                "RTL edge colour tags stay at the edges")
         print("ar: mid-line colour tag refused, edge tags kept")
+        # a right-to-left row is padded only when the project asks for right alignment
+        line = "مرحبا بكم"
+        log_r: List[str] = []
+        e_left = plan_glyphs(iso, ta, rows, {"c1": line}, log=lambda m: None, usage=u).edits["c1"]
+        e_right = plan_glyphs(iso, dict(ta, align="right"), rows, {"c1": line}, log=log_r.append, usage=u).edits["c1"]
+        expect(not e_left.startswith(" ") and e_right.startswith(" ") and e_right.lstrip(" ") == e_left
+               and len(e_right) - len(e_left) > 20 and any(m.startswith("caution:") for m in log_r),
+               f"an Arabic line is not padded by default; \"align\": \"right\" pads it "
+               f"({len(e_right) - len(e_left)} spaces) and the build log carries the caution")
+        print(f"ar align: default left, 0 pad spaces; explicit right, {len(e_right) - len(e_left)} pad spaces + caution")
+    # 7e. joining letters: tight is the default for the joining scripts and a project
+    # can turn it off; joined letters are drawn with no blank column between them;
+    # a line previewed alone is drawn exactly as the same line in a whole project
+    tts = {c: resolve_target({"language": c, "target": {"code": c, "font": "x.ttf"}})
+           for c in ("ar", "fa", "nqo", "hi", "ru", "he", "ja", "fr")}
+    off = resolve_target({"language": "ar", "target": {"code": "ar", "font": "x.ttf", "tight": False}})
+    expect({c: t["tight"] for c, t in tts.items()} == {"ar": True, "fa": True, "nqo": True, "hi": True, "ru": False,
+                                                       "he": False, "ja": False, "fr": False}
+           and off["tight"] is False and normalise_target({"tight": True}) == {"tight": True}
+           and resolve_target({"language": "ru", "target": {"code": "ru", "tight": True}})["tight"] is True,
+           f"tight is on for Arabic, Persian, N'Ko and Hindi, off for Russian, Hebrew, Japanese and French, "
+           f"and a project can set it ({ {c: t['tight'] for c, t in tts.items()} })")
+    try:
+        normalise_target({"tight": "yes"})
+        expect(False, "refuse tight: 'yes'")
+    except TargetError:
+        pass
+    jfont_ar = _find_font("Arial.ttf", "SFArabic.ttf", "GeezaPro.ttc", "NotoSansArabic-Regular.ttf")
+    if jfont_ar:
+        import langpack
+
+        def gaps(plan, rid, face=tc.FONT1):
+            """Blank columns the printer leaves between neighbouring glyphs of a built row."""
+            f = plan.apply_font(tc.load_fonts(iso)[face], face)
+            with tc.glyph_codes():
+                data, _ = tc.from_display(plan.edits[rid], tc.FIELD, "evt", face)
+            img, _w = langpack.line_columns(f, data)
+            out, pen = [], 0
+            for i in range(0, len(data), 2):
+                code = (data[i] << 8) | data[i + 1]
+                if pen and fontmod.prop_index(code) != 37:
+                    out.append(langpack._gap(img, pen))
+                pen += f.width_of_code(code)
+            return out, _w
+
+        ta = resolve_target({"language": "ar", "target": {"code": "ar", "font": jfont_ar}})
+        row = {"font": tc.FIELD, "face": tc.FONT1, "ctl": "evt"}
+        rows = {k: dict(row) for k in ("j1", "j2", "j3")}
+        edits = {"j1": "مرحبا", "j2": "ورد دار، إنهاء", "j3": "لم يتم العثور على بيانات."}
+        lines: List[str] = []
+        plan = plan_glyphs(iso, ta, rows, edits, log=lines.append, usage=u)
+        g_on, w_on = gaps(plan, "j1")
+        plan0 = plan_glyphs(iso, dict(ta, tight=False), rows, edits, log=lambda m: None, usage=u)
+        g_off, w_off = gaps(plan0, "j1")
+        expect(any(ln.startswith("tight: ") for ln in lines) and plan.report.get("tight")
+               and any("tight" in v for v in plan.glyphset.slots.values())
+               and not any("tight" in v for v in plan0.glyphset.slots.values()) and "tight" not in plan0.report,
+               "a tight plan logs its sides and stores them per glyph; a plan with tight off stores none")
+        if Path(jfont_ar).name == "Arial.ttf":
+            # مرحبا, left to right on screen: final alef, beh, hah | final reh, meem. The gap is
+            # measured along a row, so hah and reh (ink on different rows) read wider than 2
+            expect(len(g_on) == 4 and [g_on[i] for i in (0, 1, 3)] == [0, 0, 0] and g_on[2] >= 1
+                   and min(g_off) >= 2 and w_off - w_on == 8,
+                   f"مرحبا with Arial: alef-beh-hah and reh-meem are drawn joined, hah and reh stay apart; "
+                   f"with tight off every pair is 2 px or more apart and the word 8 px wider "
+                   f"({g_on}, {g_off}, {w_on} / {w_off} px)")
+        else:
+            expect(g_on.count(0) >= 3 and min(g_off) >= 2,
+                   f"مرحبا: joined letters are drawn with no blank column, with tight off 2 px apart ({g_on}, {g_off})")
+        same = True
+        for rid, text in edits.items():
+            pngs, _enc = preview(iso, ta, text, tc.FIELD, tc.FONT1, "evt")
+            f = plan.apply_font(tc.load_fonts(iso)[tc.FONT1], tc.FONT1)
+            with tc.glyph_codes():
+                data, _ = tc.from_display(plan.edits[rid], tc.FIELD, "evt", tc.FONT1)
+            built = [langpack.render_line(f, line, 2) for line in data.split(b"\n")]
+            same &= pngs == built
+            if outdir:
+                (outdir / f"txtarget_ar_{rid}_preview.png").write_bytes(pngs[0])
+                (outdir / f"txtarget_ar_{rid}_built.png").write_bytes(built[0])
+        expect(same, "each Arabic line previewed alone is drawn pixel for pixel as in the three-row build")
+        print(f"ar joining: {plan.report.get('tight_both')} glyphs join on both sides, "
+              f"{plan.report.get('tight_left')} left, {plan.report.get('tight_right')} right, "
+              f"{plan.report.get('tight_none')} neither; preview = build: {same}")
+    # 7f. Latin letters added to the game's Latin (Polish ł ą ę) sit like the disc's own letters in
+    # both game fonts: same solid rows for x, same width within a column, ł as tall as the disc's l
+    lfont = _find_font("Arial.ttf", "Helvetica.ttc", "DejaVuSans.ttf", "NotoSans-Regular.ttf", "Verdana.ttf")
+    if lfont:
+        import shutil
+        import tempfile
+        from glyphs import TTFRenderer as _TR
+
+        def solid(bm):
+            rws = [y for y, row in enumerate(bm) if any(v >= 2 for v in row)]
+            cls = [x for x in range(fontmod.CELL_W) if any(row[x] >= 2 for row in bm)]
+            return (rws[0], rws[-1], cls[-1] - cls[0] + 1) if rws else None
+
+        def disc(ch, gface):
+            return solid(tc.load_fonts(iso)[gface].cell(fontmod.glyph_cell(fontmod.ascii_to_code(ord(ch)))))
+        keys0 = set(_LATIN_FIT)
+        fit = latin_fit(iso, lfont) or {}
+        keys1 = set(_LATIN_FIT)
+        again = latin_fit(iso, lfont) or {}
+        if again:
+            again[tc.FONT0]["px"] = 0.0             # the answer is a copy: changing it does not change the memory
+        ratio = _xheight_ratio(lfont) or 0
+        expect(set(fit) == {tc.FONT0, tc.FONT1} and latin_fit(iso, lfont) == fit and set(_LATIN_FIT) == keys1
+               and len(keys1 - keys0) == (0 if any(k[2] == lfont for k in keys0) else 1),
+               f"latin_fit measures both game fonts and remembers the answer ({fit})")
+        expect(0.3 < ratio < 0.7 and (Path(lfont).name != "Arial.ttf" or abs(ratio - 0.519) < 0.002),
+               f"the x-height of {Path(lfont).name} is read ({ratio:.3f} of the em)")
+        tpl = resolve_target({"language": "pl", "target": {"code": "pl", "font": lfont}})
+        old = _TR(lfont, tpl["px"], tpl["baseline"], 0, xscale=tpl["xscale"])
+        said = []
+        for gface in (tc.FONT0, tc.FONT1):
+            f = fit.get(gface) or {"px": 1, "baseline": 1, "xscale": 1}
+            r = _TR(lfont, f["px"], f["baseline"], 0, xscale=f["xscale"])
+            gx, dx = solid(r.render_text("x", "u:x").bitmap), disc("x", gface)
+            gl, dl = solid(r.render_text("ł", "u:l").bitmap), disc("l", gface)
+            ox = solid(old.render_text("x", "u:x").bitmap)
+            expect(bool(gx) and gx[:2] == dx[:2] and abs(gx[2] - dx[2]) <= 1,
+                   f"{gface}: the fitted x has its solid ink on rows {gx and gx[:2]}, {gx and gx[2]} columns wide; "
+                   f"the disc's x is on rows {dx[:2]}, {dx[2]} wide")
+            expect(bool(gl) and abs(gl[0] - dl[0]) <= 1 and gl[1] == dl[1],
+                   f"{gface}: the fitted ł stands on rows {gl and gl[:2]} beside the disc's l on rows {dl[:2]}")
+            said.append(f"{gface} x rows {gx[0]}-{gx[1]} (disc {dx[0]}-{dx[1]}, at {tpl['px']:g} px it was {ox[0]}-{ox[1]})")
+        print(f"latin fit with {Path(lfont).name}: " + "; ".join(said))
+        # the key carries the font file's size and time: a changed file is measured again
+        with tempfile.TemporaryDirectory() as td:
+            cp = str(Path(td) / Path(lfont).name)
+            shutil.copy(lfont, cp)
+            a1 = latin_fit(iso, cp)
+            k1 = [k for k in _LATIN_FIT if k[2] == cp]
+            os.utime(cp, (1_000_000_000, 1_000_000_000))
+            a2 = latin_fit(iso, cp)
+            k2 = [k for k in _LATIN_FIT if k[2] == cp]
+            expect(a1 == fit and a2 == fit and len(k1) == 1 and len(k2) == 2 and k2[0][3] != k2[1][3]
+                   and all(k[1] and k[3] for k in k2),
+                   "latin_fit's memory is keyed by the size and time of the disc image and of the font file")
+            for k in k2:
+                _LATIN_FIT.pop(k, None)
+        # a plan: one glyph set per game font, the same cells and codes, each font's own letters
+        prow = {"p0": {"font": tc.FIELD, "face": tc.FONT0, "ctl": "evt"},
+                "p1": {"font": tc.FIELD, "face": tc.FONT1, "ctl": "c0"}}
+        ped = {"p0": "Zażółć gęślą jaźń", "p1": "Zażółć gęślą jaźń"}
+        plog: List[str] = []
+        plan = plan_glyphs(iso, tpl, prow, ped, log=plog.append, usage=u)
+        s0, s1 = plan.face_sets.get(tc.FONT0), plan.face_sets.get(tc.FONT1)
+        expect(s0 is not None and s1 is not None and plan.glyphset is s1 and set(s0.slots) == set(s1.slots)
+               and all((s0.slots[k]["cell"], s0.slots[k]["code"]) == (s1.slots[k]["cell"], s1.slots[k]["code"]) for k in s0.slots)
+               and plan.edits["p0"] == plan.edits["p1"] and plan.report.get("latin_fit") == fit
+               and any(m.startswith("added Latin letters are sized") for m in plog),
+               "a fitted Latin plan has one glyph set per game font with the same cells and codes, and logs the sizes")
+        if s0 is not None and s1 is not None:
+            f0 = plan.apply_font(tc.load_fonts(iso)[tc.FONT0], tc.FONT0)
+            f1 = plan.apply_font(tc.load_fonts(iso)[tc.FONT1], tc.FONT1)
+            tops = {}
+            for k, sl in s0.slots.items():
+                b0, b1 = solid(f0.cell(sl["cell"])), solid(f1.cell(sl["cell"]))
+                tops[k] = (b0, b1)
+            expect(all(b0 and b1 for b0, b1 in tops.values())
+                   and any(b0[0] > b1[0] for b0, b1 in tops.values() if b0 and b1)
+                   and not s0.verify(f0) and not s1.verify(f1)
+                   and all(tuple(f0.metrics[sl["slot"]]) == (sl["left"], sl["right"]) for sl in s0.slots.values() if sl["tier"] == "prop")
+                   and all(tuple(f1.metrics[sl["slot"]]) == (sl["left"], sl["right"]) for sl in s1.slots.values() if sl["tier"] == "prop"),
+                   "font0 and font1 each get their own bitmaps and metrics for the added letters (font0's are shorter)")
+            import langpack
+            same = True
+            for rid, gface, ctl in (("p0", tc.FONT0, "evt"), ("p1", tc.FONT1, "c0")):
+                pngs, _enc = preview(iso, tpl, ped[rid], tc.FIELD, gface, ctl)
+                with tc.glyph_codes():
+                    data, _ = tc.from_display(plan.edits[rid], tc.FIELD, ctl, gface)
+                built = [langpack.render_line(f0 if gface == tc.FONT0 else f1, line, 2) for line in data.split(b"\n")]
+                same &= pngs == built
+                if outdir:
+                    (outdir / f"txtarget_pl_{gface}_preview.png").write_bytes(pngs[0])
+            expect(same, "a Polish line previewed alone is drawn pixel for pixel as in the two-row build, in both game fonts")
+        # a project that names its size is drawn at that size in both fonts, as before
+        tfix = resolve_target({"language": "pl", "target": {"code": "pl", "font": lfont, "px": 21.0, "baseline": 20}})
+        plan2 = plan_glyphs(iso, tfix, prow, ped, log=lambda m: None, usage=u)
+        g0 = plan2.apply_font(tc.load_fonts(iso)[tc.FONT0], tc.FONT0)
+        g1 = plan2.apply_font(tc.load_fonts(iso)[tc.FONT1], tc.FONT1)
+        expect(plan2.face_sets == {} and "latin_fit" not in plan2.report
+               and all(g0.cell(sl["cell"]) == g1.cell(sl["cell"]) for sl in plan2.glyphset.slots.values()),
+               "a project that names px and baseline gets one glyph set at that size (no fit)")
+        # a letter too wide for a proportional slot at font0's width is squeezed into it, not cut
+        wide = plan_glyphs(iso, tpl, {"w0": prow["p0"], "w1": prow["p1"]}, {"w0": "Ŵ Ẅ ŵ", "w1": "Ŵ Ẅ ŵ"},
+                           log=lambda m: None, usage=u) if all(ord(c) in (font_cmap(lfont) or ()) for c in "ŴẄŵ") else None
+        if wide is not None:
+            expect(all(sl["tier"] == "prop" for fs in wide.face_sets.values() for sl in fs.slots.values())
+                   and all(g.ink_width <= 18 for fs in wide.face_sets.values() for g in fs.glyphs.values()),
+                   "Ŵ and Ẅ fit a proportional slot in both game fonts (18 columns of ink at most)")
+    else:
+        print("not run: no Latin font found for the added-letter size checks")
     # 8. statfont RTL order: HarfBuzz gives visual order; the encoder keeps it
     import statfont
     afont = _find_font("SFArabic.ttf", "GeezaPro.ttc", "NotoSansArabic-Regular.ttf")

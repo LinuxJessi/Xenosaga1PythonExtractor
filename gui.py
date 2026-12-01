@@ -545,6 +545,62 @@ def build_region(form):
     return [*CLI_ARGV, "region", "--iso", iso]
 
 
+def build_dialogue(form):
+    iso = _str(form, "iso")
+    out = _str(form, "out")
+    if not iso:
+        raise ValueError("ISO path is required")
+    if not out:
+        raise ValueError("Output folder is required")
+    args = [*CLI_ARGV, "dialogue", "--iso", iso, "--out", out]
+    for name in _str(form, "only").replace(",", " ").split():
+        args += ["--only", name]
+    if _bool(form, "all"):
+        args.append("--all")
+    return args
+
+
+def build_text_coverage(form):
+    iso = _str(form, "iso")
+    if not iso:
+        raise ValueError("ISO path is required")
+    args = [*CLI_ARGV, "text-coverage", "--iso", iso]
+    if _bool(form, "scan"):
+        args.append("--scan")
+    tsv = _str(form, "tsv")
+    if tsv:
+        args += ["--tsv", tsv]
+    return args
+
+
+def build_texture_import(form):
+    iso = _str(form, "iso")
+    tree = _str(form, "tree")
+    out = _str(form, "out")
+    dry = _bool(form, "dry_run")
+    if not iso:
+        raise ValueError("ISO path is required")
+    if not tree:
+        raise ValueError("The folder of edited PNGs is required")
+    if not out and not dry:
+        raise ValueError("Output ISO path is required (or tick Dry run)")
+    args = [*CLI_ARGV, "texture-import", "--iso", iso, "--tree", tree]
+    if out and not dry:
+        args += ["--out", out]
+    if dry:
+        args.append("--dry-run")
+    if _bool(form, "guessed"):
+        args.append("--guessed")
+    if _bool(form, "no_sweep"):
+        args += ["--sweep", "none"]
+    code = _str(form, "code")
+    if code:
+        args += ["--code", code]
+    if _bool(form, "grow"):
+        args.append("--grow")
+    return args
+
+
 def build_self_test(form):
     args = [*CLI_ARGV, "self-test"]
     iso = _str(form, "iso")
@@ -613,6 +669,9 @@ BUILDERS = {
     "layer1-list":   build_layer1_list,
     "layer1-patch":  build_layer1_patch,
     "tx-build":      build_tx_build,
+    "dialogue":      build_dialogue,
+    "text-coverage": build_text_coverage,
+    "texture-import": build_texture_import,
     "model":         build_model,
     "motion":        build_motion,
     "region":        build_region,
@@ -1921,7 +1980,56 @@ async function loadStatus() {
       {name: 'file',  label: 'Replacement .pss', pick: {mode: 'file', filter: 'pss'}},
     ], 'Write back'));
 
-  cards.appendChild(makeCard(15, 'model', 'One model with its motion (.glb)',
+  cards.appendChild(makeCard(15, 'dialogue', 'Dialogue: read it in script order',
+    'Writes a transcript per scene: only the lines a script draws, in the order its code runs them, ' +
+    'with speakers, choices, the flags it tests, the scenes it jumps to and the sound stream each ' +
+    'voiced line starts. Scenes are listed by a walk of the scripts\' own jumps, starting at the ' +
+    'opening (<code>order.txt</code>); branches are marked, not resolved. For reading: to change a ' +
+    'line use the translation editor or <em>Export scene dialogue</em>. Read-only, about 15 seconds.',
+    [
+      {name: 'iso',  label: 'Disc image', value: defaultIso, pick: {mode: 'file', filter: 'iso'}},
+      {name: 'out',  label: 'Output folder', placeholder: 'e.g. lines', pick: {mode: 'dir'}},
+      {name: 'only', label: 'Only these scenes (optional)', placeholder: 'e.g. ST0210 SCE01001'},
+      {name: 'all',  label: 'Keep debug text', type: 'checkbox',
+       hint: 'debug prints and the developers\' menus stay in the transcripts'},
+    ], 'Write transcripts'));
+
+  cards.appendChild(makeCard(16, 'text-coverage', 'Text coverage: what the kit reaches',
+    'Lists every place this disc keeps text a player reads, counted from the image: the export ' +
+    'trees, the translation editor\'s categories, the fonts, and the words that are pictures (movies, ' +
+    'texture sheets), each with the tool that writes it back. <em>Scan</em> also reads the whole disc ' +
+    'for prose no tool lists (a few minutes). Read-only.',
+    [
+      {name: 'iso',  label: 'Disc image', value: defaultIso, pick: {mode: 'file', filter: 'iso'}},
+      {name: 'scan', label: 'Scan for unreached text', type: 'checkbox',
+       hint: 'reads every object and the executables; minutes'},
+      {name: 'tsv',  label: 'Also write a table (.tsv, optional)', placeholder: 'e.g. coverage.tsv'},
+    ], 'Report'));
+
+  cards.appendChild(makeCard(17, 'texture-import', 'Textures: write edited PNGs back',
+    'Edit PNGs from <em>Convert for browsing</em> (<code>browse/textures_png</code>) in any ' +
+    'paint program and give the folder here: every PNG that differs from the disc is written into a ' +
+    'copy of the image, and the same picture stored in other files is updated too. A pixel takes the ' +
+    'nearest colour of the palette that colours its region (the sheet\'s own colours are exact); ' +
+    'palettes are not changed. Edits where the exporter only guessed the palette are refused unless ' +
+    'you allow them. Every sheet is decoded again before anything is written. <strong>Not checked ' +
+    'on a console or in an emulator</strong>: look at the patched disc before you rely on it.',
+    [
+      {name: 'iso',  label: 'Retail ISO', value: defaultIso, pick: {mode: 'file', filter: 'iso'}},
+      {name: 'tree', label: 'Folder of edited PNGs', placeholder: 'e.g. out/browse/textures_png',
+       pick: {mode: 'dir'}},
+      {name: 'out',  label: 'Output ISO', placeholder: 'path for the patched ISO copy'},
+      {name: 'dry_run', label: 'Dry run', type: 'checkbox', hint: 'say what would be written; write nothing'},
+      {name: 'guessed', label: 'Allow guessed palettes', type: 'checkbox',
+       hint: 'write edits where the exporter picked the palette by looks'},
+      {name: 'no_sweep', label: 'Named sheets only', type: 'checkbox',
+       hint: 'do not look for copies of the picture in other files'},
+      {name: 'code', label: 'Overlay hints folder (optional)', placeholder: 'out/browse/code, if the PNGs were exported with --code',
+       pick: {mode: 'dir'}},
+      {name: 'grow', label: 'Relocate objects that outgrow their sectors', type: 'checkbox'},
+    ], 'Write back'));
+
+  cards.appendChild(makeCard(18, 'model', 'One model with its motion (.glb)',
     'Writes one model of the extracted dump as a <code>.glb</code> for Blender: mesh, texture, armature and ' +
     'one animation per motion clip. The clips are the game\'s <code>FCV</code> curves, read the way the ' +
     'executable reads them and sampled at 30 frames a second, leg chains solved toward their targets. ' +
@@ -1938,7 +2046,7 @@ async function loadStatus() {
       {name: 'no_motion', label: 'No motion', type: 'checkbox', hint: 'the model in its rest pose only'},
     ], 'Write the model'));
 
-  cards.appendChild(makeCard(16, 'motion', 'List or check the motion packs',
+  cards.appendChild(makeCard(19, 'motion', 'List or check the motion packs',
     'With a pack named, lists its clips: slots, the skeleton each was made for, frames, keys and frame range. ' +
     'With none, reads every clip of every <code>.fpk</code> in the dump to its last byte, pairs each with the ' +
     'skeletons it was made for (by the game\'s own name key), and poses the first, middle and last frame of each pair. Read-only.',
@@ -1947,7 +2055,7 @@ async function loadStatus() {
       {name: 'pack', label: 'Pack (optional)', placeholder: 'e.g. motion\\kosmos_cf.fpk'},
     ], 'Read'));
 
-  cards.appendChild(makeCard(17, 'region', 'Which disc is this?',
+  cards.appendChild(makeCard(20, 'region', 'Which disc is this?',
     'Reads the build from the image itself: the boot executable and its sha256, whether it still has ' +
     'its function names, how many objects each data chain holds, and what the kit has been checked ' +
     'with on that build (USA retail, or the Japanese <em>Reloaded</em> disc). Read-only.',
@@ -1955,11 +2063,12 @@ async function loadStatus() {
       {name: 'iso', label: 'Disc image', value: defaultIso, pick: {mode: 'file', filter: 'iso'}},
     ], 'Identify'));
 
-  cards.appendChild(makeCard(18, 'self-test', 'Check the kit (self-test)',
+  cards.appendChild(makeCard(21, 'self-test', 'Check the kit (self-test)',
     'Runs the kit\'s own checks: every module and required package imports, the codecs round-trip, ' +
     'the translation editor answers every route. With a disc image it also re-proves, read-only, that ' +
-    'the compressor reproduces the disc\'s own bytes and that fonts and dialogue rebuild identically ' +
-    '(under a minute).',
+    'the compressor reproduces the disc\'s own bytes, that fonts and dialogue rebuild identically, ' +
+    'that the transcripts place every line the editor offers and that texture sheets take a test ' +
+    'edit (two to three minutes).',
     [
       {name: 'iso', label: 'Disc image (optional)', value: defaultIso, pick: {mode: 'file', filter: 'iso'}},
     ], 'Run the checks'));

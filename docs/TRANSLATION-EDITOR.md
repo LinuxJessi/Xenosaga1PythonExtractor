@@ -3,6 +3,31 @@
 *New here? Start with the step-by-step guide,
 [TRANSLATING.md](TRANSLATING.md). This page is the full reference.*
 
+**What this page is.** The translation editor is the part of the kit
+where you translate the game: a page in your web browser that lists the
+game's text, lets you type your language next to the English, and makes a
+playable copy of the disc with your words in it. This page describes
+every button, check and option of that editor, and what happens
+underneath when you build. It is long because it is complete: read it
+when you want to know exactly why the editor does something. The
+beginner's guide, [TRANSLATING.md](TRANSLATING.md), covers what you need
+day to day.
+
+**In short**
+
+* You never need to type a command: the editor does everything from the
+  browser page.
+* Your original disc image (a copy of your game disc as one file) is only
+  ever read. Every build writes a new copy.
+* Languages the game's own font can write, such as French or Spanish,
+  need no setup. Every other alphabet is drawn from a font on your
+  computer when you build.
+* The editor checks each line as you type: codes the game needs, space on
+  the disc, and how wide the line is on screen. Only the game itself, in
+  PCSX2 (the PS2 emulator), shows what really fits.
+
+## What it does
+
 One page in the app that lists every string of Xenosaga Episode I (USA)
 a translator might want to change, sorted by what it is: field and
 cutscene dialogue, speaker names, choices, U.M.N. mails, database and
@@ -64,8 +89,10 @@ on that disc are developer/debug text; they are hidden by default.)
    and Korean) and the best one is picked for you; *Use a font file…* takes
    any .ttf/.otf/.ttc. *Try it* draws a sentence with the game's font as
    it will look after Build. With **Advanced** on, the setup also picks
-   the source (English, or the Japanese of the Reloaded disc) and
-   right-aligned dialogue for right-to-left languages. *Next* then asks
+   the source (English, or the Japanese of the Reloaded disc). Dialogue
+   in a right-to-left language is left-aligned. Advanced has a box
+   *right-align dialogue* with a caution beside it (see
+   [Right-to-left alignment](#right-to-left-alignment)). *Next* then asks
    where the project file goes. The project is a
    small JSON file (by default `<disc name> (FR).json` next to the disc)
    holding only what you typed:
@@ -180,8 +207,8 @@ spreadsheets. *Show hidden lines* and *Translation memory* are toggles.
 
 | Category | Where it lives on the disc | Notes |
 |---|---|---|
-| Dialogue — field maps | `scene\ST*.evt`, the Java string pool | any length; containers grow |
-| Dialogue — cutscenes | `scene\SCE*.evt` (chain 1) | any length; drawn with font0 (see below) |
+| Dialogue — field maps | `scene\ST*.evt`, the Java string pool | any length; containers grow, up to 184,320 bytes for one scene (see *Limitations*) |
+| Dialogue — cutscenes | `scene\SCE*.evt` (chain 1) | any length, same limit for one scene; drawn with font0 (see below) |
 | Speaker names | the `/[label(...)]` name boxes in the scripts | the 【…】 strings cutscenes pass are never drawn: locked |
 | Choices & menus (scripts) | choice lists in the scripts | keep the number of lines |
 | U.M.N. mail | `umn\00NN.uml` | subject, sender, body; the mail folder list (`header.lst`) is rebuilt to match |
@@ -260,7 +287,9 @@ game's fonts actually draw:
    the boot executable, the overlays and the three TOC files);
 2. validates every translation of every family against retail; if any
    fails, it stops with a list of row ids and reasons, and nothing is
-   written;
+   written. It also adds up each scene: a scene whose script file would
+   pass 184,320 bytes stops the build the same way, with the scene's name
+   and the bytes over;
 3. makes `OUT.iso.partial`: an APFS clone on macOS when the output is on
    the retail image's own volume (instant, costs no space), a reflink on
    Linux, otherwise a full copy after checking there is room for it plus
@@ -269,8 +298,10 @@ game's fonts actually draw:
    from the retail bytes;
 5. applies the capital-accent and em-dash font fixes if needed;
 6. reads every translated row back out of the new image with the same
-   readers and compares it with what you typed, and checks that no two
-   objects on the disc overlap;
+   readers and compares it with what you typed, checks that no two
+   objects on the disc overlap, and checks that every object it moved to
+   the end of the image is where the game's own sector arithmetic looks
+   for it;
 7. renames the file to `OUT.iso`. A build that fails at any point deletes
    the partial file, so a file under the final name is always a finished
    one. An existing output is replaced only with *replace if it exists*
@@ -317,9 +348,9 @@ do not form with the fonts tried so far.
 | Kind | Languages (examples) | What Build does |
 |---|---|---|
 | builtin | French, Spanish, German, Italian, Portuguese, Dutch, Catalan, Swedish, Danish, Norwegian, Icelandic, Irish | nothing new: the retail accent block has every letter (the path above) |
-| script-hybrid | Polish, Czech, Slovak, Hungarian, Romanian, Turkish, Croatian, Lithuanian, Latvian, Esperanto, Vietnamese, Finnish/Estonian (ž) | letters the block has stay retail; the others are drawn from a TrueType font into free cells |
+| script-hybrid | Polish, Czech, Slovak, Hungarian, Romanian, Turkish, Croatian, Lithuanian, Latvian, Esperanto, Vietnamese, Finnish/Estonian (ž) | letters the block has stay retail; the others are drawn from a TrueType font into free cells, at the size of the game's own letters (see [Letters added to the game's Latin](#letters-added-to-the-games-latin)) |
 | japanese | Japanese | kana, punctuation and level-1 kanji are drawn by the retail font; each level-2 kanji (EUC rows D0+, which are the accent block on this disc) is drawn from a Japanese font into a kanji cell the translation does not use |
-| script | Russian, Ukrainian, Bulgarian, Serbian, Greek, Armenian, Georgian, Arabic, Persian, Hebrew, Hindi, Thai, Amharic, Korean, Chinese, or "other" with any script and font | every letter shaped with HarfBuzz and drawn from the font; right-to-left text is ordered, wrapped and optionally right-aligned at build time |
+| script | Russian, Ukrainian, Bulgarian, Serbian, Greek, Armenian, Georgian, Arabic, Persian, Hebrew, Hindi, Thai, Amharic, Korean, Chinese, or "other" with any script and font | every letter shaped with HarfBuzz and drawn from the font; right-to-left text is ordered and wrapped at build time, left-aligned unless the project asks for right alignment |
 
 The kind is computed from the language's alphabet against the retail fonts.
 The project stores only the choice:
@@ -327,7 +358,9 @@ The project stores only the choice:
     "target": {"code": "ru", "font": "/Library/Fonts/NotoSans-Regular.ttf"}
 
 (optional: `kind`, `script`, `rtl`, `face` for a .ttc, `px`, `baseline`,
-`xscale`, `align` (`right` for RTL dialogue), `wrap`, `battle_font`,
+`xscale`, `align` (`left` by default, `right` only when you ask: see
+[Right-to-left alignment](#right-to-left-alignment)), `wrap`, `tight` (see
+[Joining letters](#joining-letters)), `battle_font`,
 `battle_px`, ...; see `txtarget.normalise_target`). The glyphs are worked out
 again from your text on every build, so a build is reproducible from the
 project and the font.
@@ -360,6 +393,194 @@ dot goes into the same cell as its own letter (HarfBuzz cluster).
 Limits seen in renders: the battle grid is 10 px a letter, so Arabic letters
 there cannot join up and kanji/kana are cramped; the TrueType letters are
 regular weight next to the retail font0 Latin, which is bold.
+
+### Letters added to the game's Latin
+
+**What the game has.** Two fonts draw the text. font1 draws the field
+window, the menus and the U.M.N. Its letters are thin: the solid ink of x
+is on rows 9 to 19 of the 20 × 24 cell and 7 columns wide. font0 draws the
+cutscene subtitles. Its letters are bold: x is on rows 11 to 19 and 10
+columns wide, with a faint row above and below.
+
+**What the build does.** A *script-hybrid* language (Polish, Czech,
+Turkish, Romanian…) keeps the game's letters and takes the few it lacks
+from your font. The build reads the x of each game font from the disc and
+the x of your font file (`txtarget.latin_fit`; the x-height comes from the
+font's OS/2 table, or from the outline of its x). It draws each added
+letter twice, once for font0 and once for font1, with that game font's
+x-height, baseline row and x width. With Arial on the USA disc that is
+17.25 px on row 20 at width 1.19 for font0, and 21.25 px on row 20 at
+width 0.68 for font1. Both fonts use the same cells and codes. The bitmaps
+and the letter widths are each font's own. The build log names the sizes.
+The line preview and *Try it* use them too.
+
+* The size stays between 10 and 22 px. Above 22 px the accent of a capital
+  leaves the top of the cell. A font with a small x-height (Times New
+  Roman, Baskerville) reaches 22 px in font1; its x is then one or two
+  rows shorter than the game's.
+* A letter wider than the 18 columns of a proportional slot (Ŵ at font0's
+  width) is squeezed until it fits.
+* A project that names `px` or `baseline` in its target is drawn at that
+  size in both fonts. A project that names only `xscale` keeps that width
+  and gets the measured size.
+* The measurement is kept in memory per disc image and font file (path,
+  size and time of each). A measurement that fails is made again at the
+  next build.
+* French, Spanish, German and the other *builtin* languages add no letter
+  on this disc: its font already has œ Œ Ÿ.
+
+Before 2026-11-30 added letters were drawn at 21 px on row 20, squeezed to
+0.62, in both fonts. That suits font1. In font0 they stood 2 px taller
+than their neighbours and about half as wide.
+
+**Seen in the game** (PCSX2 2.9.175, 2026-11-30; a Polish project with
+Arial, built by `cli.py tx-build`): the load screen's title bar and
+message, the first cutscene's subtitles and the first field window. ą ć ę
+ł ń ś ź ż and Ł stand on the baseline of the game's letters, at their
+height. In the subtitles they are lighter than the bold letters beside
+them: the font file's regular weight is kept.
+
+Not seen in the game: other fonts than Arial, other languages than
+Polish, a squeezed wide letter. The battle grid has its own size and is
+not changed.
+
+### Right-to-left alignment
+
+Dialogue in a right-to-left language starts at the left edge of the
+window, as the English lines do. That is the default for every
+right-to-left target.
+
+Right alignment is a choice of the project: `"align": "right"` in its
+target, or the box *right-align dialogue* in Language setup with Advanced
+on. The build then puts spaces before each line, up to the wrap width (the
+row's guide, 370 px for dialogue, or the project's `wrap`). The spaces are
+bytes in the script file.
+
+**Caution.** Padding makes the script files bigger. That costs room on
+the disc, and one scene's script file may not pass 184,320 bytes (see
+*Limitations*). `SCE01001.evt`, the first cutscene, has 426 spare bytes
+in its place. A container that outgrows its place is moved to the end of
+the image by the build (the log says *relocated to sector …*). Seen in
+the game (PCSX2 2.9.175):
+
+* 2026-11-28, an Arabic project with right alignment: the padding grew
+  `SCE01001.evt` by about 500 bytes, the build moved it, and after New
+  Game the first scene did not start. The game stayed in the alley map
+  with the radar.
+* 2026-11-30, the same Arabic lines with the default, left alignment: the
+  container grew by 116 bytes and stayed in place. The load screen, the
+  first cutscene's subtitles and the first field window played.
+* 2026-11-30, a Polish project with no padding and eleven long lines in
+  that container: it grew by 504 bytes, the build moved it, and the first
+  scene did not start either.
+* 2026-11-30, the same Polish project built again after the fix below:
+  the container is moved as before, the first scene starts, its
+  subtitles play with the long lines, and the first field window
+  follows. With long field lines added, the first field map's container
+  is moved too, and its windows show the long text.
+
+The cause was the build, not the length. The build wrote the moved
+container's place into the disc's table of contents 16 sectors short, so
+the game read the wrong sectors. This is fixed (2026-11-30;
+[FORMATS.md](FORMATS.md), *Sector numbers from layer 1 on*). A moved
+container plays. The right-aligned Arabic project was not built again
+after the fix.
+
+Language setup shows the caution beside the box, and the build log
+repeats it for a project that asks for right alignment. A project made
+before 2026-11-30 may hold `"align": "right"` from the old default: open
+Set up…, turn Advanced on and untick the box.
+
+### Joining letters
+
+**What the game draws.** Cutscene subtitles (font0), the field window,
+menus and the U.M.N. (font1) all go through one printer,
+`xglFontFlushCore`. For a proportional letter it asks
+`xglFontGetProportionalSize` for the metric pair. That function returns the
+pair plus 0x00FF, which is (left - 1, right + 1). The printer draws the
+letter's cell from column left - 1 to column right + 1 with
+`xglFontFlushSub`, which moves the pen by the width it drew:
+right - left + 3. The width functions (`xglFontGetStringWidth2`,
+`MSG_queuePop`, `MSG_copyln`, `MSG_queueGetInfo`) add the same number.
+
+A retail letter has its ink at left..right. That leaves one blank column on
+each side: 2 px between any two letters. For Latin that is the letter
+spacing. For Arabic or N'Ko it is a gap in every join. It was seen in
+PCSX2 on 2026-11-28, in a disc built before this change.
+
+**What the build does.** For a joining script the build asks the font which
+sides of each glyph join. Two neighbours join when the left glyph's ink
+reaches the pen line between them and the right glyph's ink starts there,
+over half a pixel of height or more. On such a side the glyph's ink is put
+on the drawn edge column and the advance is one column less. Every other
+side keeps its blank column. So joined letters meet, and alef, dal, reh,
+waw, the comma and the full stop stand 1 px or 2 px from their neighbours.
+
+* The answer comes from the font alone. A font may draw two forms with one
+  glyph: Arial draws final reh, dal and waw with the isolated glyph, and
+  medial beh, meem and hah with the initial one. So each cluster is also
+  shaped between two letters of its script that join on both sides, after
+  one, and before one (`langpack.JOIN_PARTNER`). A glyph gets every side
+  the font can join it on. The preview of one line then spaces it exactly
+  as a build of the whole project does.
+* A glyph the font uses for two forms joins on the sides of both. Arial's
+  reh joins on its right even where it stands alone; the blank column of
+  its neighbour still keeps the two 1 px apart.
+* One row of contact is not enough. In Geeza Pro and Damascus the tails of
+  reh and waw cross the pen line at one height; they do not join and are
+  not taken as joined. A real joining stroke met on 5 to 9 sampled rows
+  (four rows to a pixel) in the ten fonts measured.
+* A proportional slot holds 18 columns of ink, 19 with one joining side
+  and 20 with two.
+* Hand-drawn cells (`langpack.py scan --cells --tight`): Arabic sides come
+  from the presentation forms; cells of other scripts join on both sides.
+
+**The setting.** It is the target's `"tight"`. It is on by default for
+Arabic, Syriac, N'Ko, Adlam, Mandaic, Hanifi Rohingya, Mongolian,
+Devanagari, Bengali and Gurmukhi (`txtarget.TIGHT_SCRIPTS`, the same list
+as the Episode II and III kits). In Language setup, with Advanced on, the
+checkbox *letters touch (joining scripts)* shows it and changes it; the
+project file keeps `"tight": true` or `false` only when it differs from
+the default. The preview and the build read the same value. On the command
+line it is `langpack.py scan --tight`. The build log says how many glyphs
+join on both sides, on one side and on neither. Every other language, and
+a project with tight off, builds the same bytes as before.
+
+**The preview.** *Try it* and the line preview draw each letter only
+between the columns the printer draws. For the two test projects below,
+all 18 rows of each previewed pixel for pixel as the built disc draws them
+(row bytes and fonts read back from the disc).
+
+**Where letters still cannot join.** The metric pair does not set the
+spacing in these three places, so the fix does not reach them:
+
+* **Kanji cells.** The font has 256 proportional slots, and about 150 are
+  free. Glyphs beyond that go to kanji cells, the most used glyphs first.
+  The printer draws a kanji cell whole, 20 px wide, and moves the pen
+  20 px. A joining letter there stands apart. The build log counts them.
+* **Mail bodies.** A mail body starts with `15 02 04 07`. With that mode
+  `xglFontGetProportionalSize` gives every letter a 10 px box centred on
+  it, whatever its pair.
+* **The battle grid.** `menuFontPut` draws a whole 10 × 18 cell and moves
+  the pen 10 px.
+
+Joining there would mean drawing the joining stroke out to the edge of the
+cell or box. The kit does not do that.
+
+Checked on 2026-11-28 (PCSX2 2.9.175, each disc built by the editor's own
+build): Arabic (Arial) and N'Ko (Noto Sans N'Ko) in the load screen (title
+bar, slot list, help line, the "no save data" message, the centred *Is this
+okay?* prompt with Yes and No), the first cutscene's subtitles and the
+first field window. Every join is continuous. Alef, dal, reh, waw, hamza,
+the comma and the full stop keep their gap. Nothing is cut at a cell edge.
+
+![Arabic before and after, and N'Ko, in the cutscene, the field window and the load screen](images/ingame-xs1-arabic-nko-joined.png)
+
+Not seen in the game: Syriac, Adlam, Mandaic, Hanifi Rohingya, Mongolian,
+Devanagari, Bengali and Gurmukhi. Their joins were checked in a render of
+the printer's columns only, each with one font of this Mac. A ligature
+19 or 20 px wide, whose ink uses the first or last column of its cell, was
+not in the test text.
 
 ## Japanese as the source (txsource.py)
 
@@ -418,7 +639,33 @@ In the page: Language setup → Advanced → *Translate from: Japanese*; the API
   are wider too, because the engine wraps them.
 * **U.M.N. pages:** blank lines at the very start or end of a mail or
   database text count as part of the page frame, not as the row's text.
-* **Nothing built by the editor has been booted in PCSX2 yet.** Every
-  build is verified by reading the image back, which proves the bytes,
-  not the screen. Check a few translated screens in the emulator before
-  you trust a whole project.
+* **Little of what the editor builds has been seen in PCSX2.** Seen on
+  2026-11-28: an Arabic and a N'Ko project, in the load screen, the first
+  cutscene and the first field window (see *Joining letters*). Seen on
+  2026-11-30: a Polish and an Arabic project in the same three places
+  (see *Letters added to the game's Latin* and *Right-to-left
+  alignment*). Every build is verified by reading the image back, which
+  proves the bytes, not the screen. Check a few translated screens in the
+  emulator before you trust a whole project.
+* **A container the build has to move plays.** Until 2026-11-30 a moved
+  container stopped its scene: the build wrote its place 16 sectors
+  short (see *Right-to-left alignment*). Seen after the fix: the first
+  cutscene, from a moved `SCE01001.evt`, and the first field map, from a
+  moved `ST0210.evt`. The build log still names every
+  moved container with *relocated to sector …*. An image built before
+  that date with such a line in its log has to be built again.
+* **One scene's script file may not pass 184,320 bytes.** The game reads
+  a scene's `.evt` container whole into a room of that size. The largest
+  on the disc, `SCE03003D.evt`, has 171,810 bytes, so it can take about
+  12,500 more. `SCE02038.evt` can take about 21,000, `ST2110.evt` about
+  39,600, `SCE01001.evt` about 66,000. Build stops before it writes
+  anything and names the scene and the bytes over: shorten lines of that
+  scene. The check runs in Build, not in the row checker. The limit is
+  read from the game's executable. A container over it was not tried in
+  the game.
+* **A subtitle that needs more lines than its window shows waits for a
+  button.** Seen 2026-11-30 in the first cutscene: a three-line Polish
+  line whose first line was wider than the window became four lines. The
+  window showed three and a ▼, and stayed until ○ was pressed. The scene
+  went on behind it. Keep to the width guide and to the number of lines
+  of the original.

@@ -644,6 +644,7 @@ textarea.tl[dir=rtl] { text-align: right; }
 .ltry img { image-rendering: pixelated; max-width: 100%; align-self: flex-start; }
 .lmsg { font-size: 12px; color: var(--muted); }
 .lmsg.e { color: var(--err, #ff6b6b); }
+.lmsg.w { color: var(--accent-warm, #e9b56b); margin-top: 6px; line-height: 1.45; }
 .dim { color: var(--muted); font-size: 12px; }
 .mono { font-family: var(--mono); font-size: 11.5px; }
 /* ---- simple / advanced ---- */
@@ -920,12 +921,20 @@ function hasTokens(text) { TOK_RE.lastIndex = 0; const m = TOK_RE.test(text); TO
 // S.lang    = how to show it: {code, name, endonym, kind, script_name, lacking, sample, custom}
 // S.source  = {id: 'en-usa'} or {id: 'ja-reloaded', path: <Reloaded ISO>}
 const TARGET_KEYS = ['code', 'kind', 'script', 'language', 'rtl', 'font', 'face', 'px', 'baseline', 'xscale',
-  'align', 'wrap', 'battle_font', 'battle_face', 'battle_px', 'battle_baseline', 'battle_xscale'];
+  'align', 'wrap', 'tight', 'battle_font', 'battle_face', 'battle_px', 'battle_baseline', 'battle_xscale'];
 function cleanTarget(t) {
   const o = {};
   for (const k of TARGET_KEYS) if (t && t[k] !== undefined && t[k] !== null && t[k] !== '') o[k] = t[k];
   return o;
 }
+// joining letters touch (txtarget "tight"): the project's own setting, else the language's default
+// (txtarget.TIGHT_SCRIPTS, sent as lang.tight; the set below is for a custom language read back)
+const TIGHT_SCRIPTS = new Set(['Arab', 'Syrc', 'Nkoo', 'Adlm', 'Mand', 'Rohg', 'Mong', 'Deva', 'Beng', 'Guru']);
+function tightDefault(t, l) { return l && l.tight !== undefined && l.tight !== null ? !!l.tight : TIGHT_SCRIPTS.has((t && t.script) || (l && l.script) || ''); }
+function tightOf(t, l) { return t && typeof t.tight === 'boolean' ? t.tight : tightDefault(t, l); }
+// right-to-left dialogue: left-aligned unless the project's target says "align": "right" (txtarget.resolve_target)
+function alignOf(t) { return t && t.align === 'right' ? 'right' : 'left'; }
+const ALIGN_CAUTION = 'Caution: right alignment pads every line with spaces, so the script files grow. The script file of one scene can hold 184,320 bytes; Build stops and names the scene when a project goes over. A file that outgrows its place on the disc is moved by the build and plays. In builds made before 2026-11-30 that scene did not start.';
 function langCode() { return (S.target && S.target.code) || 'fr'; }
 function langName() { return (S.lang && S.lang.name) || langCode(); }
 function langLabel() { const l = S.lang || {}; return l.endonym || l.name || langCode(); }
@@ -1162,9 +1171,9 @@ async function openSetup({mode, prev}) {
     w.lang = Object.assign({}, p);
     const t = {code: p.code, kind: p.kind, script: p.script || undefined, rtl: !!p.rtl};
     if (p.custom) { t.language = p.code !== 'other' ? p.code : undefined; t.sample = p.sample; }
-    if (keepFont || prevCode === p.code) { ['font', 'face', 'align'].forEach(k => { if (w.target[k] !== undefined) t[k] = w.target[k]; }); }
+    if (keepFont || prevCode === p.code) { ['font', 'face', 'align', 'tight'].forEach(k => { if (w.target[k] !== undefined) t[k] = w.target[k]; }); }
     else w.fontLabel = '';
-    if (t.rtl && !t.align) t.align = 'right';
+    // right-to-left dialogue stays left-aligned unless the project asks for "align": "right" (alignOf)
     w.target = t;
     if (!tryIn.dataset.touched) tryIn.value = p.sample || '';
     paintList(); paintChosen(); paintFont(); queueTry();
@@ -1217,8 +1226,18 @@ async function openSetup({mode, prev}) {
 
   const paintChosen = () => {
     const [, words] = kindWords(w.lang);
-    chosen.replaceChildren(...[h('span', {class: 'big', text: langFull(w.lang)}), h('span', {class: 'dim', text: ' · ' + words + (w.target.rtl ? ' · right to left' : '')}),
+    chosen.replaceChildren(...[h('span', {class: 'big', text: langFull(w.lang)}), h('span', {class: 'dim', text: ' · ' + words + (w.target.rtl ? ' · right to left' : '') +
+        (w.target.kind !== 'builtin' && tightOf(w.target, w.lang) ? ' · joining letters touch' : '')}),
       w.lang.notes ? h('div', {class: 'lnote', text: w.lang.notes}) : null].filter(Boolean));
+  };
+  // the caution beside "right-align dialogue": with Advanced on, and always while the project is right-aligned
+  const alignNote = h('div', {class: 'lmsg advonly', hidden: true});
+  const paintAlign = () => {
+    const right = alignOf(w.target) === 'right';
+    alignNote.hidden = !w.target.rtl;
+    alignNote.className = right ? 'lmsg w' : 'lmsg advonly';
+    alignNote.textContent = right ? 'Dialogue is right-aligned. ' + ALIGN_CAUTION + ' To go back to left, turn Advanced on and untick “right-align dialogue”.'
+      : 'Dialogue is left-aligned (the default). ' + ALIGN_CAUTION;
   };
   // the font for letters the game lacks: ranked by how many of the language's letters they draw
   const paintFont = async () => {
@@ -1263,8 +1282,15 @@ async function openSetup({mode, prev}) {
       }})});
     fontSec.replaceChildren(head, why, ...(rows.length ? rows : [h('div', {class: 'lmsg e', text: 'No installed font has these letters. Install a Noto font for this script (fonts.google.com/noto), or use a font file.'})]),
       cur || h('span'), h('div', {class: 'lrowf'}, browse,
-        w.target.rtl ? h('label', {class: 'chk advonly'}, h('input', {type: 'checkbox', checked: w.target.align === 'right' ? true : null,
-          onchange: (e) => { w.target.align = e.target.checked ? 'right' : undefined; }}), ' right-align dialogue') : null));
+        h('label', {class: 'chk advonly', title: 'Where the font joins two letters (Arabic, N\'Ko, the Devanagari headline), their ink runs to the cell edge on that side; other sides keep the game\'s 1 px gap. On by default for joining scripts. Seen joined in PCSX2 for Arabic and N\'Ko.'},
+          h('input', {type: 'checkbox', checked: tightOf(w.target, w.lang) ? true : null,
+          onchange: (e) => { if (e.target.checked === tightDefault(w.target, w.lang)) delete w.target.tight; else w.target.tight = e.target.checked;
+                             paintChosen(); queueTry(); }}), ' letters touch (joining scripts)'),
+        w.target.rtl ? h('label', {class: 'chk advonly', title: 'Off by default: right-to-left dialogue is left-aligned. Ticked, each line is padded with spaces up to the wrap width.'},
+          h('input', {type: 'checkbox', checked: alignOf(w.target) === 'right' ? true : null,
+          onchange: (e) => { if (e.target.checked) w.target.align = 'right'; else delete w.target.align; paintAlign(); }}), ' right-align dialogue') : null),
+      alignNote);
+    paintAlign();
   };
   // try it: drawn with the game's font (and the chosen font for new letters)
   const queueTry = () => { clearTimeout(pvT); pvT = setTimeout(runTry, 350); };

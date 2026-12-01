@@ -1,5 +1,48 @@
 # Translating into another alphabet: Arabic, Hebrew, Hindi, and the rest
 
+This page explains how the kit lets you translate the game into a writing
+system it never had, such as Arabic, Hebrew, Hindi, Georgian or Amharic,
+using the command line.
+
+## In short
+
+* The game's font (the set of letters it can draw) only knows Japanese
+  and Latin letters. The kit adds the letters your language needs, drawn
+  from a font file on your computer.
+* Everything a writing system needs is worked out by the kit before the
+  game sees it: letters that join (Arabic), letters that stack
+  (Devanagari, used for Hindi), and text that runs right to left. The
+  game just draws the letters it is told to, one after another.
+* Menus and battle words, dialogue, mails and movie subtitles can all be
+  translated. The battle screen has its own small font and needs one
+  extra step.
+* All of this has been seen working in PCSX2 (the PS2 emulator): Hindi
+  dialogue and menus, an Arabic line, an Amharic mail, Georgian battle
+  words and a Hindi movie subtitle. The pictures below are captures.
+* **Most people do not need this page.** The translation editor lists
+  every string, and draws the letters your language needs from a font on
+  your computer when you press Build: see
+  [TRANSLATING.md](TRANSLATING.md). This page is the older command-line
+  road and the details behind it. Movie subtitles are done with their own
+  cards either way ([SUBTITLES.md](SUBTITLES.md)).
+
+### Words used on this page
+
+* **Script**: a writing system (Arabic script, Devanagari script). Each
+  has a four-letter tag such as `Arab` or `Deva`.
+* **Glyph**: a letter as the game draws it. One glyph can be a joined
+  letter pair or a stacked cluster.
+* **Cell**: a slot in the game's font that holds one glyph.
+* **HarfBuzz**: a free text-shaping library. It works out how the letters
+  of a script join and stack. The kit uses it through the `uharfbuzz`
+  package.
+* **Right to left (RTL)**: scripts like Arabic and Hebrew, read from the
+  right.
+* **Overlay**: one of the game's program files (`OV01.OVL`…). Menu and
+  battle words are stored inside them.
+
+### The background
+
 The game draws text one cell at a time, left to right, from a bitmap font
 that knows Japanese and Latin. Everything a different script needs —
 letters the font never had, joining forms, right-to-left order, conjuncts
@@ -18,6 +61,19 @@ pip install fonttools uharfbuzz
 
 (Without them you can still draw cells by hand in a PNG sheet — see the
 end of this page.)
+
+### The steps at a glance
+
+Each step has a card in the app as well, if you prefer it to the terminal:
+
+| Step | App card | Command |
+|---|---|---|
+| 1. Export the text | **Export text for translation**, **Export scene dialogue**, **Export menu and battle words** | `text-export`, `evt-export`, `ovl-export` |
+| 2. Build the glyphs | **Other scripts: 1. build the glyphs** | `lang scan` |
+| 2c. Battle screen font | **Battle screen font: 1. paint the letters**, **2. encode the battle words** | `statfont scan`, `statfont encode` |
+| 3. Encode the text | **Other scripts: 2. encode the text** | `lang encode` |
+| 4. Write the ISO | **Import translated text**, **Import translated dialogue**, **Import translated menu and battle words**, **Patch disc objects (advanced)** | `text-import`, `evt-import`, `ovl-import`, `patch` |
+| 4b. Movies | **Cutscene subtitles: 1.** and **2.** | `subs-template`, `subs-burn` |
 
 ## What it looks like
 
@@ -209,11 +265,25 @@ python cli.py lang encode --text tr --glyphset tr/font/glyphset.json \
 
 For every string, `encode` shapes each word again, measures it with the
 new metrics, wraps to `--width` pixels (0 = only your own line breaks),
-puts the words of right-to-left lines in visual order (Latin names and
-numbers stay forward, brackets are mirrored, a line that is entirely
-Latin stays left-to-right), optionally pads lines to the right edge, and
-writes the glyphs as `⟦XX⟧⟦YY⟧` codes. The output tree has the same
-layout as the input, so the importers take it unchanged.
+puts right-to-left lines in visual order, optionally pads lines to the
+right edge, and writes the glyphs as `⟦XX⟧⟦YY⟧` codes. The output tree
+has the same layout as the input, so the importers take it unchanged.
+
+The ordering is the Unicode Bidirectional Algorithm (UAX #9), the same
+code as the Episode III kit: each paragraph's embedding levels are
+resolved character by character before it is wrapped, then each line is
+reordered. In practice: Latin names and numbers stay forward; a number
+keeps its sign, percent and currency marks (`50%`, `3,500`); brackets are
+paired first and take the direction of what they enclose, so
+`KOS-MOS (3)` stays one left-to-right phrase inside an Arabic sentence
+and `(الإصدار 3)` is mirrored as a whole; `«…»` and the other mirrored
+characters swap; Arabic-Indic digits read left to right; a line that is
+entirely Latin stays left-to-right. Explicit embeddings and isolates are
+not interpreted: game text has none. Until
+November 2026 this step was a simpler rule working on whole words; the
+guide's own example line encodes to the same codes under both, and lines
+that mix numbers with punctuation or bracket a Latin phrase now come out
+as a browser would show them.
 
 Pixel widths: the dialogue box is about 400 px wide at the proportional
 size; mails use a fixed 10 px pitch. When in doubt, measure a long
@@ -313,6 +383,23 @@ Things worth a look on the first full boot:
   little under 400 px; `--width 370` keeps the kit's breaks and the
   engine's from stacking (a line of the Hindi test came out with one
   word alone on a line at 400).
+
+## Good to know
+
+* **Seen in the game:** everything in the pictures above, on PCSX2, from
+  a disc the kit built ([Worked example](#worked-example-the-langtest-disc)).
+* **Seen in the game since 2026-11-30:** a file moved to the end of the
+  disc image because it grew too big. The first cutscene and the first
+  field map play from moved script files, on PCSX2. Discs built before
+  that date did not play such a scene: build them again
+  ([UPDATES.md](UPDATES.md)).
+* **Small window titles** ("Menu", "Combatant", "Set Skills") use a
+  sprite font that only takes plain English letters. Leave them in
+  English for now (§ 2d).
+* **Battle words** must be short: the battle font's cells are 10 pixels
+  wide and hold at most 56 new letters (§ 2c).
+* **Mails** draw every letter at a fixed width unless you remove one
+  control code (§ 5).
 
 ## Worked example: the LANGTEST disc
 
@@ -436,8 +523,9 @@ touches the user's own windows.
   The subject/sender line stayed English: the mail list is cached in RAM
   when the save is loaded, so only the body was re-read from disc.
 * Not exercised by this disc: relocation past the image end (both
-  objects fit their slots). The scratch build that relocates ST0210 reads
-  back correctly through the TOC but has not been booted.
+  objects fit their slots). A later build that relocates ST0210 was
+  booted on 2026-11-30, after the sector fix of that day, and its
+  windows show ([UPDATES.md](UPDATES.md)).
 
 Driving notes that cost time, so you do not pay them again: PCSX2 pad
 keys need a **~300 ms hold** when posted by PID (80-90 ms taps are
@@ -489,8 +577,6 @@ day's additions:**
 * Twelve overlay strings were moved past OV01's old end for this and
   read back correctly in RAM; a relocated ASCII string drew as well as
   an in-place one.
-
-
 
 ## Hand-drawn cells instead of a TrueType font
 

@@ -1,5 +1,122 @@
 # Cutscene subtitles: authoring and burning them in
 
+This page shows you how to put your own subtitles, in any language and any
+writing system, onto the game's cutscene movies, and write them back to a
+copy of your disc.
+
+## In short
+
+* The movies carry no subtitle text that the kit could translate. Where
+  English lines show, they are painted into the picture itself.
+* So you write new subtitles from scratch, in a subtitle file (`.srt`, a
+  plain text file of lines with start and end times).
+* The kit draws your lines onto the movie picture (this is called
+  "burning in"), with white letters and a black outline. While a line is
+  up, it covers the original English with a black bar.
+* The sound is left exactly as it was.
+* It works with any writing system the kit can shape: Hindi, Arabic
+  (joined and right to left), and so on.
+* A movie with ten Hindi lines has been watched in PCSX2 (the PS2
+  emulator). Long cutscenes have not been checked yet.
+
+![Hindi: a subtitle the kit burned into the first movie, on a black bar over the English](images/ingame-hindi-movie.png)
+
+## Workflow
+
+The app has a card for each step, after **Patch disc objects
+(advanced)**. The command line does the same.
+
+1. **Extract and convert the movie normally first** (`browse` /
+   *Convert for browsing*). You need the MP4 to watch and listen while
+   you time your lines.
+2. **Make a timing skeleton.** From a terminal:
+   **`subs-template --src MOVIE.pss --out MOVIE.LANG.srt --detect`**.
+   This writes an SRT with one empty line ("cue") for each stretch of time
+   the original English subtitle is on screen. The app's card **Cutscene
+   subtitles: 1. make a timing skeleton** writes evenly timed cues only
+   (it has no detect option), so use the terminal for this step if you
+   can.
+
+   The detector looks at the subtitle area four times a second and counts
+   white pixels that have a dark outline next to them, so a bright floor
+   does not count as text. On the first Woglinde movie (`1001_1.pss`) it
+   found the ten lines, with two stray cues in the noisy opening shot and
+   one pair of short lines merged. Without `--detect` you get even 5 s
+   cues. Either way, check the times against the extracted MP4 and write
+   the translation into each cue.
+3. **Time and translate in a real subtitle editor** if you prefer
+   (Aegisub, Subtitle Edit, anything that edits SRT). Lines of more than
+   one row are fine; the burner centres each row.
+4. **Burn the lines into the movie.** In the app: **Cutscene subtitles:
+   2. burn into the movie**, with a font picked under **TrueType font**.
+   From a terminal:
+   **`subs-burn --src MOVIE.pss --srt MOVIE.LANG.srt --out MOVIE.LANG.pss --font FONT.ttf`**.
+   This writes a new movie file with your lines in the picture.
+
+   With `--font` the kit draws every line itself. It uses HarfBuzz (the
+   text-shaping library that joins and orders letters the way each
+   writing system needs), so `--script Deva --language hi`, or
+   `--script Arab --language ar --rtl`, come out joined and in the right
+   order. The letters are white with a black outline and shadow, one PNG
+   per cue, laid over the picture by ffmpeg's plain `overlay` filter.
+
+   While a cue is up, the band where the original English sits is covered
+   with a solid black bar reaching the bottom of the frame
+   (`--mask x,y,w,h`, default `0,330,512,118`; `--band blur` for a box
+   blur of the band instead; `--mask none` to leave it). The bar hides
+   the English completely, costs the encoder nothing and leaves the rest
+   of the picture its bits; the blur left a soft smear and cost bits.
+   The cover opens `--band-pad` seconds (default 0.25) before each cue
+   and closes that long after it, because the original line's fade-in
+   and fade-out are rarely inside the SRT times, and a late bar shows the
+   English for a few frames.
+
+   This is the scheme poketony's XS1KOR used for the Korean movies
+   (fixed rows at 512×448, outline/shadow/dark spread over the original
+   line, then a size-guarded MPEG-2 re-encode muxed over the untouched
+   audio), minus libass, so any ffmpeg build works. The optional
+   `fonttools` and `uharfbuzz` packages are needed for `--font`. Without
+   them, draw the cues in any image editor as `cue0001.png`,
+   `cue0002.png`… (RGBA, frame width) and pass `--cues DIR`. Without
+   either option the old libass `subtitles` filter is used, which many
+   ffmpeg builds (Homebrew's, on this project's own machine) do not have.
+   `--max-bytes` defaults to the source file's own size, which is always
+   safe since nothing here can grow past its original allocation.
+   `--keep-cues DIR` saves the drawn PNGs so you can look at them.
+5. **Write it back** into a copy of the disc:
+   - Movies listed in the disc's index (the 45 `movie\mpeg2\*.pss`): the
+     general `patch` command handles them as they are (the **Patch disc
+     objects (advanced)** card) —
+     `cli.py patch --iso GAME.iso --out MODDED.iso --set 'chain1:movie\mpeg2\XXXX.pss=MOVIE.LANG.pss'`.
+   - Layer-1 movies (the 58 on the hidden second layer): **Layer-1 movies:
+     list** (`layer1-list --iso GAME.iso`) finds the index and name, then
+     **Layer-1 movies: write back (advanced)** writes it:
+     `layer1-patch --iso GAME.iso --out MODDED.iso --index N --file MOVIE.LANG.pss`.
+6. **Boot the patched ISO in PCSX2** and watch the scene. This is the
+   only way to catch a problem with the PS2's movie decoder or the sound
+   drifting out of step. Neither can be checked from a terminal.
+
+## Good to know
+
+* The new movie must be no bigger than the original, because the kit does
+  not move movies on the disc. The kit picks a picture quality that fits
+  ([Constraint model](#constraint-model-same-as-everywhere-else-in-this-kit)).
+* The picture is encoded a second time, so it loses a little quality.
+  The kit spends every bit the original space allows
+  ([Picture quality](#picture-quality)).
+* Seen working in PCSX2 (2026-10-15): the first movie with ten Hindi
+  cues. Not checked: sound and picture staying in step over a cutscene of
+  several minutes (that one is 50 s), and the 58 layer-1 movies beyond
+  the kit reading them back.
+* This is a different job from translating the game's text
+  ([TRANSLATING.md](TRANSLATING.md),
+  [FRENCH-TRANSLATION-GUIDE.md](FRENCH-TRANSLATION-GUIDE.md)): there you
+  replace text the game already has; here you add new text to the picture.
+
+## Technical details
+
+### Background
+
 FMV cutscenes (the `.pss` movies — 45 indexed in the TOC, 58 more carved
 from layer 1 by `carve.py`) ship with **no subtitle track at all**, in any
 language, including Japanese — confirmed by grepping the dumped Java
@@ -17,7 +134,7 @@ English/Japanese audio.
 mechanical half of this. Read the honesty section before using it on a
 whole game's worth of cutscenes.
 
-## What's actually verified, and what isn't
+### What's actually verified, and what isn't
 
 The container, measured on `movie\mpeg2\1001_1.pss` (20,004,868 bytes,
 1,495 frames at 29.97, 49.8 s):
@@ -52,7 +169,7 @@ movie with ten Hindi cues. Not verified: audio/video sync over a
 multi-minute cutscene (this one is 50 s), and the 58 layer-1 movies
 beyond `layer1-patch`'s read-back check.
 
-## Picture quality
+### Picture quality
 
 The re-encode is lossy on top of the retail encode, so it should spend
 every bit the container allows. `fit_to_budget` starts at 95 % of the
@@ -68,7 +185,7 @@ cue itself are the rest of the difference from the retail picture; the
 bar is flat black, which the encoder codes in a handful of bits, so it
 is also where a blurred band's bits went.
 
-## The PTS/DTS decision (two real bugs this was tested against)
+### The PTS/DTS decision (two real bugs this was tested against)
 
 The first version of `splice()` carried each original video packet's
 PTS/DTS bytes over verbatim. Frames are split across PES packets at
@@ -97,62 +214,7 @@ order; the stream ends with the sequence_end code the retail stream has
 pictures. Whether the console's player is satisfied is the boot test in
 the next section's results.
 
-## Workflow
-
-1. **Extract and convert the movie normally first** (`browse` /
-   *Convert for browsing*) — you need the MP4 to actually watch/listen
-   while timing cues.
-2. **`subs-template --src MOVIE.pss --out MOVIE.LANG.srt --detect`** — an
-   SRT skeleton with one cue per interval the original burned-in subtitle
-   is on screen. The detector samples the subtitle band four times a
-   second and counts white pixels that have a dark outline next to them,
-   so a bright floor does not count as text; on the first Woglinde movie
-   (`1001_1.pss`) it found the ten lines with two stray cues in the noisy
-   opening shot and one pair of short lines merged. Without `--detect`
-   you get uniform 5 s cues. Either way, check the times against the
-   extracted MP4 and write the translation into each cue.
-3. **Time and translate in a real subtitle editor** if you prefer
-   (Aegisub, Subtitle Edit — anything that edits SRT). Multi-line cues
-   are fine; the burner centres each line.
-4. **`subs-burn --src MOVIE.pss --srt MOVIE.LANG.srt --out MOVIE.LANG.pss --font FONT.ttf`**
-   — with `--font` the kit renders every cue itself: HarfBuzz shaping (so
-   `--script Deva --language hi`, or `--script Arab --language ar --rtl`,
-   come out joined and ordered), white letters with a black outline and
-   shadow, one PNG per cue, composited by ffmpeg's plain `overlay`
-   filter. While a cue is up, the band where the original English sits
-   is covered with a solid black bar reaching the bottom of the frame
-   (`--mask x,y,w,h`, default `0,330,512,118`; `--band blur` for a box
-   blur of the band instead; `--mask none` to leave it). The bar hides
-   the English completely, costs the encoder nothing and leaves the rest
-   of the picture its bits; the blur left a soft smear and cost bits.
-   The cover opens `--band-pad` seconds (default 0.25) before each cue
-   and closes that long after it, because the original line's fade-in
-   and fade-out are rarely inside the SRT times and a late bar shows the
-   English for a few frames.
-   This is the scheme poketony's XS1KOR used for the Korean
-   movies — fixed rows at 512×448, outline/shadow/dark spread over the
-   original line, then a size-guarded MPEG-2 re-encode muxed over the
-   untouched audio — minus libass, so any ffmpeg build works. The optional
-   `fonttools` and `uharfbuzz` packages are needed for `--font`; without
-   them, draw the cues in any image editor as `cue0001.png`,
-   `cue0002.png`… (RGBA, frame width) and pass `--cues DIR`. Without
-   either option the old libass `subtitles` filter is used, which many
-   ffmpeg builds (Homebrew's, on this project's own machine) do not have.
-   `--max-bytes` defaults to the source file's own size, which is always
-   safe since nothing here can grow past its original allocation;
-   `--keep-cues DIR` saves the rendered PNGs for a look.
-5. **Write it back**:
-   - TOC-indexed movies (the 45 `movie\mpeg2\*.pss`): the existing generic
-     `patch` command already handles this, unmodified —
-     `cli.py patch --iso GAME.iso --out MODDED.iso --set 'chain1:movie\mpeg2\XXXX.pss=MOVIE.LANG.pss'`.
-   - Layer-1 movies (the 58 raw-sector ones): `layer1-list --iso GAME.iso`
-     to find the index/name, then
-     `layer1-patch --iso GAME.iso --out MODDED.iso --index N --file MOVIE.LANG.pss`.
-6. **Boot the patched ISO in PCSX2** and actually watch the scene. This is
-   the only way to catch an IPU-compatibility problem or A/V drift — there
-   is no way to check either from a terminal.
-
-## Constraint model (same as everywhere else in this kit)
+### Constraint model (same as everywhere else in this kit)
 
 A patched movie must fit within its original object's byte allocation —
 growth is not possible without relocating every later object, which

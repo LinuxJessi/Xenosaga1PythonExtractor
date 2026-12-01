@@ -13,7 +13,10 @@ The engine reads by raw sector (``xglCdReadFile`` -> ``sceCdRead``): LBA =
 TOC file LBA + entry sector. That is why the bigfiles must be contiguous on
 disc, and why a relocated object (``repack.patch_iso(grow=True)``) may live
 anywhere on the image: ``read`` falls back to absolute addressing for
-offsets past the chain's own extents.
+offsets past the chain's own extents. Absolute means the console's sector
+count, which runs 16 ahead of the image from layer 1 on
+(``IsoImage.lsn_of`` / ``sector_of``): an object of chain 0 or 1 that was
+moved to layer 1 has a TOC sector 16 higher than its place in the image.
 
 Verified: the maximum extent of every entry in each TOC lands exactly at (or
 within 384 bytes of) the end of its chain, and reads at computed offsets
@@ -49,6 +52,7 @@ class ChainReader:
         self.sizes = [iso.files[n].size for n in self.names]
         self.total = sum(self.sizes)
         self.toc_lba = iso.files[self.names[0]].lba
+        self.toc_lsn = iso.lsn_of(self.toc_lba)     # the TOC file as the console counts
 
     def toc_bytes(self) -> bytes:
         return self.iso.read_file(self.names[0])
@@ -57,8 +61,10 @@ class ChainReader:
         """Yield the byte range [offset, offset+length) of the chain in chunks,
         transparently spanning bigfile boundaries."""
         if offset + length > self.total:
-            # relocated object: the engine addresses by absolute sector
-            start = self.toc_lba * SECTOR + offset
+            # relocated object: the engine addresses by absolute sector,
+            # in the console's count
+            start = (self.iso.sector_of(self.toc_lsn + offset // SECTOR) * SECTOR
+                     + offset % SECTOR)
             if start + length > self.iso.image_size:
                 raise ValueError(
                     f"read past image end: chain offset {offset}+{length}")

@@ -2,6 +2,186 @@
 
 Newest first: what changed, why, and what it means for you.
 
+## 2026-11-30 — a moved cutscene container plays: the 16 sectors of layer 1
+
+**What went wrong.** When a translation made a scene's script container
+bigger than its place on the disc, the build moved the container to the
+end of the image. The scene then never started. The first cutscene's
+container, `SCE01001.evt`, has 426 spare bytes, so a few long lines were
+enough.
+
+**The cause.** The build wrote the container's new place into the table
+of contents 16 sectors short. The disc has two layers, and from the
+second layer on the console counts sectors 16 ahead of the image file.
+The disc's own CD/DVD driver takes 16 off every sector number at or past
+the first one of layer 1 (`CDVDMAN` in `IOP\IOPRP24D.IMG`, the routine
+that logs `sceCdLsnDualChg`). The end of the image is layer 1.
+`SCE01001.evt` belongs to a table of contents on layer 0. So the game
+asked for the container and got the 16 sectors before it, then all of
+the container but its last 16 sectors. That is no script, and the scene
+did not start. Inside one layer the two counts agree, which is why
+nothing else ever showed it.
+
+**The fix.** A moved object's sector in the table of contents is now the
+console's number: the image sector plus 16, for an object of chain 0 or 1
+(`repack.patch_iso`). The kit's readers convert the same way
+(`IsoImage.lsn_of` / `sector_of` in `iso9660.py`, used by `chains.py` and
+`repack.py`). The same error was in `repack.relocate_fs_file`, which
+moves a grown overlay such as `OV01.OVL`: its directory record now holds
+the image sector plus 16. `repack.console_read` works every moved
+object's address out a second way, from the raw volume descriptors, and
+the build stops if the two disagree.
+
+**Seen in the game** (PCSX2 2.9.175, New Game, the two opening movies
+skipped, then the first cutscene):
+
+* `SCE01001.evt` with its retail bytes, moved to the end of the image
+  with the old sector: the scene does not start. This shows the move
+  alone was the cause, not the longer text.
+* The same image with 16 added to that one sector: the scene plays.
+* The Polish project with eleven long lines (the container grows by 504
+  bytes and is moved to sector 4,134,912), built by `cli.py tx-build`
+  after the fix: the scene starts, the Polish subtitles play, two of the
+  long lines were seen, and the first field window follows.
+* The same project with five long field lines added, so that the first
+  field map's container `ST0210.evt` (chain 0) is moved too: the first
+  cutscene starts, and the first field windows show the long Polish
+  text, page after page.
+* `OV01.OVL` with its retail bytes, moved to the end of the image: with
+  the old record the emulator stops after New Game (`TLB Miss,
+  pc=0xa80010`), with the new record the first cutscene plays.
+
+**Not seen in the game:** a moved container of chain 2, any scene after
+the first cutscene and the first field map, the right-aligned Arabic
+project of 2026-11-28 built again, and a console or a burned disc.
+
+**Found on the way: a subtitle with too many lines waits for a button.**
+Two of the long test lines were three lines whose first line was wider
+than the window. The game wrapped them to four lines, showed three and a
+▼, and waited for ○. The scene went on behind the window. The editor's
+width guide and its *too many lines* warning are the tools for this.
+
+**Found on the way: one scene's script file may not pass 184,320 bytes.**
+The game reads a scene's container whole into a room of 0x2D000 bytes
+(`SCRIPT_init`, `loadScriptCD2` in `SLUS_204.69`), and nothing in the game
+checks the size. The largest container on the disc, `SCE03003D.evt`, has
+171,810 bytes. Build now stops before it writes anything when a
+translation takes a container past the room. The message names the scene
+and the bytes over, and says to shorten lines of that scene
+(`txfam_evt.container_problems`). This limit is read from the executable.
+A container over it was not tried in the game. The check runs in Build;
+the editor's row checker does not show it.
+
+**What it means for you.** Build your project again. An image built
+before this date whose log has a line with *relocated to sector* does
+not play the scenes of those containers. The kit reads such an image the
+way the game does, so the moved objects of an old image no longer read
+back; build from the untouched disc, as Build always does.
+
+Details: [FORMATS.md](FORMATS.md), *Sector numbers from layer 1 on*.
+New self-tests: `python3 repack.py selftest` (no disc; hand-made one- and
+two-layer images; part of `cli.py self-test`), and new checks in
+`python3 txfam_evt.py selftest --iso RETAIL` and
+`python3 txbuild.py selftest --iso RETAIL`.
+
+## 2026-11-30 — translation editor: left-aligned right-to-left text, font choice, size of added letters
+
+**Right-to-left dialogue is left-aligned by default.** Language setup used
+to turn right alignment on for Arabic, Hebrew, N'Ko and every other
+right-to-left language. Right alignment pads each line with spaces, so the
+script files grow. Now a right-to-left project is left-aligned. Right
+alignment is on only when the project says `"align": "right"`: the box
+*right-align dialogue* in Language setup, with Advanced on. A caution
+stands beside the box, and the build log repeats it. A project made
+earlier may still hold `"align": "right"`: open Set up…, turn Advanced on
+and untick the box.
+
+**The font list starts with a plain face again.** For every Latin-script
+language the list put Palatino, a serif face, first. The preference word
+"Latin" matched inside "Palatino". A font now counts as named after a
+language or a script only by whole words of its name
+(`txserver._named_after`, the rule of the Episode II and III kits). On this
+Mac the list for Polish now starts Helvetica Neue, Helvetica, Arial.
+
+**Added Latin letters are the size of the game's own letters.** Polish,
+Czech, Turkish and the other languages marked *a few letters from a font*
+get those letters from your font. They were drawn at one size for both
+game fonts: right beside the thin letters of the field window and menus,
+2 px too tall and half as wide beside the bold letters of the cutscene
+subtitles. The build now measures the letter x of each game font on the
+disc and the x of your font file, and draws each added letter once per
+game font at that font's height, baseline and width
+(`txtarget.latin_fit`). A project that names `px` or `baseline` keeps its
+own size. French, Spanish and German add no letter on this disc: its font
+already has œ Œ Ÿ. Other scripts build the same bytes as before (ten
+languages compared).
+
+**Seen in the game** (PCSX2 2.9.175, discs built by `cli.py tx-build`):
+
+* Polish with Arial: the load screen's title bar and message, the first
+  cutscene's subtitles and the first field window. ą ć ę ł ń ś ź ż and Ł
+  stand on the baseline of the game's letters at their height. In the
+  subtitles they are lighter than the bold letters beside them.
+* Arabic with the new default: the same three places. The first cutscene
+  starts and its subtitles play.
+
+**Found on the way: a moved cutscene container stops its scene.** The
+first cutscene's container, `SCE01001.evt`, has 426 spare bytes on the
+disc. A Polish project with eleven long lines grew it by 504 bytes, with
+no padding at all. The build moved it to the end of the image, and after
+New Game the scene did not start. The game stayed in the alley map with
+the radar. That is what the right-aligned Arabic project showed on
+2026-11-28. So the moved container is the cause, and padding is one way to
+reach it. The cause was found and fixed the same day: see the entry above.
+
+**Not seen in the game:** other fonts than Arial for the added letters,
+other languages than Polish, a wide letter squeezed into its slot, and a
+right-aligned project on this date.
+
+Details: [TRANSLATION-EDITOR.md](TRANSLATION-EDITOR.md#letters-added-to-the-games-latin).
+New self-tests are in `python3 txtarget.py selftest --iso RETAIL` and
+`python3 txserver.py selftest`.
+
+## 2026-11-28 — joining letters meet in the game
+
+**The gap.** In a translated build, joined Arabic letters stood 2 px apart
+in the game. The shaping was right. The spacing was not. The game's
+printer (`xglFontFlushCore`) draws each proportional letter from one column
+left of its ink to one column right of it, and moves the pen by that
+width. So every letter carries a blank column on each side. The same was
+found in Episodes II and III. Here it is read from this game's own code and
+was seen in PCSX2 in a disc built before the change.
+
+**The fix.** For a joining script the build now asks the font which sides
+of each glyph join a neighbour. On those sides the ink goes onto the drawn
+edge column and the advance shrinks by one. Sides that do not join keep
+their blank column, so alef, dal, reh, waw, the comma and the full stop do
+not touch the next letter. It is on by default for Arabic, Syriac, N'Ko,
+Adlam, Mandaic, Hanifi Rohingya, Mongolian, Devanagari, Bengali and
+Gurmukhi. A project can turn it off with `"tight": false` in its target,
+or with the new box *letters touch (joining scripts)* in Language setup
+(Advanced). Languages that do not join build the same bytes as before:
+Russian, Cherokee and Hebrew test projects gave identical discs.
+
+**The preview.** *Try it* and the line preview now draw only the columns
+the printer draws, and the sides of a glyph no longer depend on which
+other lines are in the project. A line previewed alone is drawn pixel for
+pixel as the built disc draws it (18 of 18 rows, for Arabic and for N'Ko).
+
+**Seen in the game** (PCSX2 2.9.175, discs built by the editor's build):
+Arabic and N'Ko in the load screen, the first cutscene's subtitles and the
+first field window. Joins are continuous and nothing is cut.
+
+![Arabic before and after, and N'Ko, in the cutscene, the field window and the load screen](images/ingame-xs1-arabic-nko-joined.png)
+
+**What it does not reach.** A glyph that overflows into a kanji cell, a
+mail body (fixed 10 px boxes) and the battle grid (10 px cells) are not
+spaced by the metrics, so letters there still stand apart. Details, and
+what was only checked in a render: [TRANSLATION-EDITOR.md](TRANSLATION-EDITOR.md#joining-letters).
+
+New self-tests: `python3 glyphs.py --self-test` and
+`python3 langpack.py --self-test`.
+
 ## 2026-11-26 — hair and cloth move, legs follow the game more closely
 
 **Hair and cloth are simulated.** The clips store nothing for them. The
@@ -76,6 +256,61 @@ its pairing. In the default `motion\` packs the new ones are `boss_029`
 #0 and `guno_012` #29 and #30; `browse --kinds models` now gives 171
 models motion, 2,611 actions in all.
 
+## 2026-11-21 — environments: all 248 maps, and five reader faults they showed
+
+**What you get.** Every map on the disc now comes out as a `.glb` that looks
+like the place: `browse --kinds models` writes all 248 under
+`models/chain0/map/`, and `cli.py model --dump out/dump --path
+'map\MC_KUK02.lex' --out MC_KUK02.glb` writes one. Six are pictured on the
+front page and ten in [MODELS.md](MODELS.md#maps), each rendered in Blender
+from the kit's own file by `docs/gallery/make_maps.sh`.
+
+**What was wrong.** The maps converted before, 246 of 248, and nobody had
+looked at them. Rendered, many were smeared or patchwork. The causes, all
+in how `lex.py` read a material or a vertex batch:
+
+* A material's rectangle is a GS `CLAMP` register value. Two of its fields
+  were read short, so a rectangle starting below row 255 came out 256 rows
+  too tall (184 maps), and the texture decoder painted its palette over
+  the textures above. Rectangles that clamp on one axis and repeat on the
+  other were unreadable.
+* A paletted material whose palette sits in the last rows of the canvas
+  was taken for true colour (22 maps). The pixel format in the material's
+  `TEX0` value now decides.
+* `MC_DYU04` and `MC_DYU04B` send a normal with each V coordinate; V was
+  read from the wrong float, and every textured triangle was smeared.
+* `MC_UMN01` and `MC_UMN02` send each batch as one upload and came out
+  empty.
+* Triangles of a repeating texture that run past its rectangle showed the
+  neighbouring textures. Such a material now gets its rectangle as a small
+  image of its own, set to repeat.
+
+Vertex format 0x30 (six glass meshes in two maps) is read as well.
+
+**This changes other models too.** The same rules read every model. Of the
+1,317 `.glb` files, 775 differ from before: 215 maps, 218 characters, 173
+objects, 71 weapons, 56 enemies, 22 mechs and 20 others. For characters
+the difference is almost always the extra small images for repeating
+materials; Ziggy and chaos were rendered before and after and look the
+same. 143 non-map textures decode differently (59 object, 30 enemy, 27
+weapon, 16 mech, 11 character): mostly 16-row strips, now read one strip
+lower, where the wrap puts them, and on some enemies, mechs and weapons
+the same cut-short rectangles as on maps. A texture you exported earlier
+may differ in those places.
+
+**How it was checked.** Every `.lex` on the USA disc was converted before
+and after (1,315 files before, 1,317 after; 5,150,499 triangles before,
+5,175,383 after; no file lost a triangle). On `MC_DYU04` all 19,560
+textured triangles sit inside their rectangle. `self-test` has two new
+checks without a disc and one with it (three maps convert whole; it passes
+on the *Reloaded* disc as well). The pictures were judged by eye:
+lettering reads the right way round (`DURANDAL`, `Unus Mundus Network`),
+floors and roofs tile. **Nothing was compared with the running game.**
+
+**Still open.** `MC_GUN08` has no texture file and comes out untextured;
+4-bit textures in two maps; a sphere of noise beside two bridges. The list
+is in [MODELS.md](MODELS.md#what-is-still-open-on-maps).
+
 ## 2026-11-21 — the models move
 
 **Motion is decoded.** The `.fpk` packs in `motion\`, `mtnpack\` and
@@ -149,6 +384,86 @@ the zero-width non-joiner is refused. Nothing built by the editor has
 been played through in the emulator yet; every build is verified by
 reading the disc back.
 
+## 2026-11-21 — dialogue, text coverage, texture import, Unicode bidi
+
+The four things the parity pass below left open. All of them are checked
+by reading discs (the USA image and the Japanese *Reloaded* one) and
+patched copies back; **none has been looked at in the game or an
+emulator yet.**
+
+**`python cli.py dialogue --iso GAME.iso --out lines/`** and a
+**Dialogue** card: a transcript per scene container with only what a
+script draws, in the order its code runs it, with speakers, choices,
+the story flags it tests, its jumps to other scenes and the sound stream
+each voiced line starts. 10,561 lines and 1,173 choices on the USA disc,
+in about 15 seconds. The scenes are listed by a walk of the scripts' own
+jump graph, which starts at the opening (`ev1000` → `ev1010` → the
+tutorial map `cf0210` → ...). That is the order the data gives, not a
+playthrough: branches are marked and not resolved, and a map's
+conversations all sit where the walk first enters the map.
+[DIALOGUE.md](DIALOGUE.md) says exactly what is and is not claimed. The
+self-test checks that all 9,730 dialogue and choice rows the translation
+editor offers are placed in a transcript.
+
+**`python cli.py text-coverage --iso GAME.iso [--scan]`** and a **Text
+coverage** card: every place the disc keeps text a player reads, counted
+from the image with the tools' own code, and what writes each one back.
+`--scan` measures the other side: it reads every object and the
+executables for English prose and checks each run against the tools.
+On the USA disc, of 13,583 runs, 12,419 are inside the export trees, 915
+more are only in the translation editor's catalog (the fixed-size
+tables), and **249 are in no tool**. 221 of those are strings in the
+executables that `ovl-export` does not list, the save prompts among
+them ("Would you like to save?", "Save clear data?"); they start with
+control bytes and are a lead for `ovltext.py`, not fixed here.
+[MODDING.md](MODDING.md) §10.
+
+**`python cli.py texture-import --iso GAME.iso --tree PNGS --out
+MODDED.iso`** and a **Textures: write edited PNGs back** card. Edit the
+PNGs `browse` exported; each edited pixel takes the nearest colour of
+the palette that colours its region (the sheet's own colours are exact,
+palettes are never changed), byte-identical copies of the sheet in other
+objects are updated, and every sheet is decoded again and compared with
+the plan before anything is written. Edits where the exporter only
+guessed the palette are refused unless `--guessed`. Copies inside the
+compressed members of scene archives are listed and not written.
+`--verify-roundtrip` is the proof on real sheets: on a sample of 40,
+all 40 write back byte-identical and import their own decode as no
+change, 99.98% of pixels are explained, and 23 of 27 test edits landed
+(4 refused, with reasons). One real edit of `char\pc\kosmos.xtx` was
+written into a copy of the image and read back as planned, the battle
+bundle `yamamoto\pc\kosmos.bin` updated with it; three copies in scene
+archives were reported as not written. [MODDING.md](MODDING.md) §9.
+
+**Right-to-left ordering is the Unicode algorithm now.** `lang encode`
+and the translation editor's builds order mixed lines with the same
+UAX #9 code as the Episode III kit (`bidi_levels`, `reorder`), resolved
+per character over the whole paragraph before wrapping. 20,000 random
+mixed strings give the same levels as that kit's function. Against the
+old rule, on a 21-line corpus (two shapers, right-to-left and automatic
+direction, three wrap settings: 252 encodings), 222 are identical: the
+guide's Arabic example line, the Hebrew and Persian samples, control
+codes, wrapping and the left-to-right scripts. Three lines change, each
+toward what the standard says: `KOS-MOS (3).` inside an Arabic sentence
+(was `.(KOS-MOS (3`, an unbalanced bracket; now `.KOS-MOS (3)`), `HP 50%`
+(the percent sign stays with its number), and `«…»` under the built-in
+shaper (now mirrored, as HarfBuzz already did). A project forced
+left-to-right that holds Arabic words (`--ltr`) changes more: there the
+old rule left numbers and punctuation between Arabic words where they
+were typed, the standard reverses them with the Arabic run. The source
+text of the Arabic line seen running on the LANGTEST disc is not in this
+workspace, so that exact line could not be re-encoded for a byte
+comparison; the documented example of the same shape is unchanged.
+
+**Self-test:** 19 checks without a disc (was 14), 36 with the USA image
+(was 28; two to three minutes instead of half a minute), 31 on
+*Reloaded*.
+
+**Not done, and why.** The transcripts are not compared against a
+recorded playthrough. The texture importer does not rebuild scene
+archives. Which texture sheets carry words is not inventoried. Nothing
+here is verified in the game.
+
 ## 2026-11-21 — `self-test`, `region`, required packages (the three-kit parity pass)
 
 The Episode II and III kits had three things this one lacked. They are
@@ -163,7 +478,7 @@ rests on: the tables of contents parse, the ARX compressor reproduces the
 disc's own compressed objects, both fonts and all dialogue containers
 rebuild to their retail bytes, and the editor's catalog loads (28 checks,
 about half a minute on the USA disc). `--full` recompresses every ARX
-object and builds the editor's patched clones in a scratch folder (31
+object and builds the editor's patched clones in a scratch folder (32
 checks). `build.py` now runs the self-test from inside the bundle it just
 built.
 
@@ -209,12 +524,12 @@ with `--full`; on the *Reloaded* image; and from a bundle built with
 PyInstaller on macOS into a scratch folder (`xeno-cli self-test`: 14 of 14).
 The Windows bundle has not been built with these changes.
 
-**Still behind the other kits:** dialogue in play order (Episode II has
-it), a text-coverage report, a general texture importer (here only the
-hair recolour writes textures), motion (the FCV clips are located, their
-keys not decoded), and the right-to-left ordering of mixed lines, which
-Episode III's kit does by the Unicode algorithm and this one by a simpler
-run rule.
+**Still behind the other kits** when this entry was written: dialogue in
+play order, a text-coverage report, a general texture importer, the
+right-to-left ordering of mixed lines (all four are in the entry
+"dialogue, text coverage, texture import, Unicode bidi" above), and
+motion (the FCV clips are located, their keys not decoded), which is
+still open.
 
 ## 2026-10-15, later — the movie band is a black bar; the encoder spends the whole slot
 

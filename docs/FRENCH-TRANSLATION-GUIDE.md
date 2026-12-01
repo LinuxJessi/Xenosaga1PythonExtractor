@@ -8,15 +8,17 @@
 > by-hand route through the text trees; parts of it predate the editor,
 > and the notes below say where.
 
-A step-by-step for a human translator doing the actual French wording
-themselves — no machine translation, no AI — using the kit's existing
-`textpack.py` pipeline (GUI cards 8/9, or `cli.py text-export`/`text-import`).
-This documents what the kit genuinely supports today and where its honest
-limits are; don't oversell the second half to yourself mid-project.
+This is a step-by-step for a human translator who writes the French
+themselves (no machine translation, no AI). It uses the kit's older text
+tools: the app's cards 8 and 9, or `cli.py text-export` and `text-import`
+on the command line. You export the game's text as plain text files,
+translate them in any text editor, and import them into a new copy of the
+disc. The guide says plainly what this route supports and where it
+stops, so you know before you are halfway through a project.
 
-This guide covers translating **existing text objects** on the disc. FMV
-cutscenes are a different problem — they carry no subtitle track to
-translate at all, in any language — see
+This guide covers translating text that already exists on the disc. The
+full-motion video cutscenes (FMV) are a different problem: they carry no
+subtitle text to translate at all, in any language. See
 [SUBTITLES.md](SUBTITLES.md) for authoring and burning in new ones.
 
 ## What this pipeline covers, and what it doesn't
@@ -25,15 +27,16 @@ Two different systems render text in this game, and only one of them has a
 finished translate-and-reimport pipeline:
 
 - **U.M.N. Connection Gear chats and mails** (`umn/event*.txt`, `*.uml`) —
-  plain EUC-JP text objects (the encoding the engine's font indexing
-  expects; earlier versions of this guide said Shift-JIS). `textpack.py`
+  plain text files in EUC-JP, a Japanese text encoding (the one the
+  engine's font expects; earlier versions of this guide said Shift-JIS). `textpack.py`
   covers these: export, translate, re-encode, patch, verified by
   round-trip. Two gaps the editor closes: `text-import` does not update the
   mail-folder and database lists (`header.lst`, `dbheader.lst`), so a
   translated subject or title stays English there, and a database page's
   body sits after a byte the text tree stops at.
-- **Scene/cutscene dialogue** — compiled into the `.evt` files as Java
-  constant-pool strings, not plain text. The parallel `scene/cf*.txt` files
+- **Scene/cutscene dialogue** — stored inside the `.evt` script files as
+  strings of compiled Java programs (in each program's "constant pool",
+  its table of fixed values), not as plain text ([JAVA.md](JAVA.md)). The parallel `scene/cf*.txt` files
   that *look* like dialogue are planner/dev-comment sources the renderer
   never reads — translating them changes nothing on screen, which is an
   easy trap to fall into. A **same-byte-length** swap into the actual
@@ -76,7 +79,7 @@ hundred files in.
 
 ## Step 1 — export the text tree
 
-GUI: card 7, **"Export text for translation."** Fill in the retail ISO and
+App: card 8, **"Export text for translation."** Fill in the retail ISO and
 an output directory, click **Export text**.
 
 Terminal equivalent:
@@ -130,7 +133,7 @@ in-game text.
 
 ## Step 3 — import (validated, all-or-nothing)
 
-GUI: card 8, **"Import translated text."** Fields: retail ISO, the edited
+App: card 9, **"Import translated text."** Fields: retail ISO, the edited
 tree from Step 1, and an output ISO path. Click **Import text**.
 
 ```sh
@@ -183,7 +186,7 @@ patched = data.replace(b'"Virtual Tutorial"', b'"Tutoriel virtuel"')  # same
 patch_iso(iso, {(0, PATH): patched})
 ```
 
-Constraints, non-negotiable until a class-file rewriter exists:
+Constraints for this byte swap:
 
 1. **Byte length must not change at all** — the string is a length-prefixed
    Java constant-pool entry; everything after the pool is index-addressed,
@@ -199,6 +202,5 @@ Constraints, non-negotiable until a class-file rewriter exists:
 Finding lines to translate this way: `evt_unpack.py --dump ... --out ...`
 then `grep -r` the extracted classes (or grep the dumped `.evt` files
 directly — scene containers are uncompressed) for the on-screen English
-string. This does not scale to a full script — it's a line-at-a-time
-technique for the highest-value fixed-length lines until the real rewriter
-gets built.
+string. This does not scale to a full script. It is a line-at-a-time
+technique; for real work use `evt-export` / `evt-import` or the editor.

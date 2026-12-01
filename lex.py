@@ -53,10 +53,14 @@ class LexMaterial:
     has_texture: bool
     color: tuple = ()  # 12 floats: three RGBA material colours
     uv_type: int = 0   # UVInfo type byte (0x7F = eyelash material: true-colour alpha gradient)
+    psm: int = 0       # GS pixel format of the TEX0 value: 0 CT32, 0x13 PSMT8, 0x14 PSMT4
 
     @property
     def true_color(self) -> bool:
-        return self.pal == 0xFF
+        # CT32, with no CLUT (CBP all ones).  The palette byte alone is not
+        # enough: a PSMT8 material whose CLUT sits at CBP 2040-2047 has the
+        # same 0xFF (22 map files, MC_DYU04 among them)
+        return self.pal == 0xFF and self.psm == 0
 
 
 @dataclass
@@ -77,6 +81,7 @@ class LexMesh:
     # (i0, i1, i2, material index)
     triangles: list[tuple[int, int, int, int]] = field(default_factory=list)
     skipped_batches: int = 0
+    uv_texels: bool = False   # UVs are canvas texels, not fractions (a TEX0 with TW = TH = 0)
 
 
 @dataclass
@@ -257,34 +262,39 @@ def parse_jnt(data: bytes) -> Skeleton:
 # ---------------------------------------------------------------------------
 
 def _uv_rect(uvinfo: bytes) -> tuple[int, int, int, int, bool]:
+    """The rectangle of the texture a material draws from.  The 16 bytes are
+    a GS CLAMP_1 register value: WMS, WMT (2 bits each), then MINU, MAXU,
+    MINV, MAXV (10 bits each).  Mode 2 (REGION_CLAMP) gives the rectangle
+    as min..max; mode 3 (REGION_REPEAT) gives a mask in the MIN field and
+    the fixed bits (the origin) in the MAX field."""
     t, b = uvinfo[0], uvinfo[1:16]
     if t == 0x00:
         return 0, 0, 0, 0, False
-    if t in (0xFF, 0x7F):
-        # b[1] is the x origin in 4-px units (xenotool read only its top
-        # five bits: x*64 + x1*32; bit 2 adds 16 — the eyelash sheets at
-        # x=208/144/240 need it), b[2] high nibble the height in 16s,
-        # b[3] bit 7 + b[4] low nibble the y origin (y*64 + y1*32)
-        w, h = b[0] & 0xF, b[2] >> 4
+    if t == 0x7F:
+        # eyelash materials ("*_matu"): a 32x32 sheet; the UVs of all
+        # 1,019 on the disc stay inside (umin, umin+32) x (vmin, vmin+32)
         umin = b[1] * 4
         vmin = (b[4] & 0xF) * 64 + (b[3] >> 7) * 32
-        if t == 0x7F:
-            # eyelash materials ("*_matu"): a 32x32 sheet; the UVs of all
-            # 1,019 on the disc stay inside (umin, umin+32) x (vmin, vmin+32)
-            return umin, umin + 32, vmin, vmin + 32, True
-        return umin, umin + (w + 1) * 16, vmin, vmin + (h + 1) * 16, True
-    umin = (b[0] & 0x3F) << 4
-    vmin = b[2]
-    umax = ((b[1] << 2) | (b[0] >> 6)) + 1
-    vmax = ((b[4] << 6) | (b[3] >> 2)) + 1
+        return umin, umin + 32, vmin, vmin + 32, True
+    v = int.from_bytes(uvinfo[:8], "little")
+
+    def axis(mode: int, lo: int, hi: int) -> tuple[int, int]:
+        if mode == 3:                    # lo = mask, hi = fixed bits
+            return hi, hi + (1 << lo.bit_length())
+        if mode == 2:
+            return lo, hi + 1
+        return 0, 0                      # whole-texture repeat / clamp
+    umin, umax = axis(v & 3, (v >> 4) & 0x3FF, (v >> 14) & 0x3FF)
+    vmin, vmax = axis((v >> 2) & 3, (v >> 24) & 0x3FF, (v >> 34) & 0x3FF)
     return umin, umax, vmin, vmax, True
 
 
 def _material(uvinfo: bytes, palinfo: bytes, color: bytes) -> LexMaterial:
     umin, umax, vmin, vmax, has = _uv_rect(uvinfo)
     col = struct.unpack("<12f", color) if len(color) == 48 else ()
+    psm = ((palinfo[2] >> 4) | ((palinfo[3] & 3) << 4)) if len(palinfo) > 3 else 0
     return LexMaterial(umin, umax, vmin, vmax, palinfo[5], palinfo[4], has, col,
-                       uvinfo[0])
+                       uvinfo[0], psm)
 
 
 def _cstr(b: bytes) -> str:
@@ -344,6 +354,11 @@ def parse_lex(data: bytes) -> ParsedLex:
                        _cstr(data[a + 0x170:a + 0x190]), wf, bidx)
         cur_mat = material_id(_material(data[a + 0x130:a + 0x140],
                                         data[a + 0x120:a + 0x130], color))
+        (tex0,) = struct.unpack_from("<Q", data, a + 0x120)
+        # PSM 0 with a 1 x 1 texture size: the coordinates are texels of the
+        # CT32 canvas (they fill the material's rectangle exactly)
+        mesh.uv_texels = (data[a + 0x130] != 0 and (tex0 >> 20) & 0x3F == 0
+                          and (tex0 >> 26) & 0xFF == 0)
         p, end = a + doff, min(len(data), a + doff + dlen)
         blocks: list[tuple[int, bytes]] = []   # (vu address, payload)
         count = 0
@@ -423,7 +438,11 @@ def _tex0_size(data: bytes) -> Optional[tuple[int, int]]:
 def _emit_batch(mesh: LexMesh, blocks, n: int, vfmt: int, wf: int,
                 bone_table, joint, mat: int, warnings: list[str]) -> None:
     """Decode one MSCNT batch of ``n`` strip vertices into the mesh."""
-    if vfmt == 0x80:
+    # vertex format 0x30 is 0x10 with one more upload (three floats per
+    # vertex, not interpreted here); MC_UMN01/02 tag their meshes 0x10 but
+    # send every batch as the single four-row float upload of format 0x80
+    one_upload = len(blocks) == 1 and len(blocks[0][1]) >= n * 48
+    if vfmt == 0x80 or (vfmt in (0x10, 0x30) and one_upload):
         if len(blocks) == 1:   # everything in one upload
             b0 = blocks[0][1]
             pos, col, wgt = b0[:n * 32], b0[n * 32:n * 48], b0[n * 48:]
@@ -440,16 +459,24 @@ def _emit_batch(mesh: LexMesh, blocks, n: int, vfmt: int, wf: int,
         normals = [(x, y, z) for x, y, z, _ in nnnv]
         uvs = [(xyzu[i][3], nnnv[i][3]) for i in range(n)]
         colors = [tuple(min(c / 128.0, 1.0) for c in q) for q in rgba]
-    elif vfmt == 0x10:
+    elif vfmt in (0x10, 0x30):
         if len(blocks) < 3:
             raise LexError("vertex format 0x10 with a single upload")
         pos, vb = blocks[0][1], blocks[1][1]
         if len(pos) < n * 16 or len(vb) < n * 4:
             raise LexError("short vertex batch")
         xyzu = list(struct.iter_unpack("<4f", pos[:n * 16]))
-        vs = [v[0] for v in struct.iter_unpack("<f", vb[:n * 4])]
         positions = [(x, y, z) for x, y, z, _ in xyzu]
-        normals = [(0.0, 0.0, 0.0)] * n
+        if len(vb) >= n * 16:
+            # the second upload is four floats per vertex, normal and V, as
+            # in format 0x80 (MC_DYU04 and the other maps that write whole
+            # rows); the common form sends V alone, one float per vertex
+            nnnv = list(struct.iter_unpack("<4f", vb[:n * 16]))
+            vs = [q[3] for q in nnnv]
+            normals = [(x, y, z) for x, y, z, _ in nnnv]
+        else:
+            vs = [v[0] for v in struct.iter_unpack("<f", vb[:n * 4])]
+            normals = [(0.0, 0.0, 0.0)] * n
         uvs = [(xyzu[i][3], vs[i]) for i in range(n)]
         # colours: the first byte upload (xenotool: p[2] if it is V4-8)
         cblk = next((b for _, b in blocks[2:] if len(b) >= n * 4), b"")
@@ -535,7 +562,7 @@ def merge_companion(main: ParsedLex, other: ParsedLex, prefix: str = "",
                      [tuple(joint_map.get(j, 0) for j in js) for js in mesh.joints],
                      list(mesh.weights),
                      [(a, b, c, mat_map[m]) for a, b, c, m in mesh.triangles],
-                     mesh.skipped_batches)
+                     mesh.skipped_batches, mesh.uv_texels)
         main.meshes.append(mm)
     main.warnings += [f"{prefix}{w}" for w in other.warnings]
     if skeleton is not None:
@@ -558,6 +585,78 @@ def _wrap_tri(us, lo, hi):
     while all(u < lo for u in us):
         us = [u + d for u in us]
     return us
+
+
+def _png_pixels(png: bytes) -> Optional[tuple[int, int, bytes]]:
+    """(width, height, RGBA) of a PNG as browse.png_bytes writes it: 8-bit
+    RGBA, one IDAT, no row filter.  None for anything else."""
+    import zlib
+    if png[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    p, w, h, idat = 8, 0, 0, b""
+    while p + 8 <= len(png):
+        (n,) = struct.unpack_from(">I", png, p)
+        kind, body = png[p + 4:p + 8], png[p + 8:p + 8 + n]
+        if kind == b"IHDR":
+            w, h, depth, ctype = struct.unpack_from(">IIBB", body)
+            if (depth, ctype) != (8, 6):
+                return None
+        elif kind == b"IDAT":
+            idat += body
+        p += 12 + n
+    raw = zlib.decompress(idat)
+    stride = w * 4 + 1
+    if len(raw) != stride * h or any(raw[y * stride] for y in range(h)):
+        return None
+    return w, h, b"".join(raw[y * stride + 1:(y + 1) * stride] for y in range(h))
+
+
+def _png_rgba(w: int, h: int, rgba: bytes) -> bytes:
+    import zlib
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return (struct.pack(">I", len(body)) + kind + body
+                + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF))
+    raw = b"".join(b"\0" + rgba[y * w * 4:(y + 1) * w * 4] for y in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+
+def _mat_rect(lm: LexMaterial) -> tuple[int, int, int, int]:
+    """A material's rectangle in atlas pixels (a true-colour rectangle is in
+    canvas pixels, half the atlas's)."""
+    scale = 2 if lm.true_color else 1
+    return lm.umin * scale, lm.umax * scale, lm.vmin * scale, lm.vmax * scale
+
+
+def _tiled_materials(model: ParsedLex, SW: int, SH: int, W: int, H: int) -> dict:
+    """{material index: (repeat in U, repeat in V)} for the materials that
+    tile: REGION_REPEAT on an axis (CLAMP mode 3) and at least one triangle
+    that runs past the rectangle on that axis.  On the shared atlas such a
+    triangle would show the neighbouring textures (a tiled floor came out as
+    a patchwork), so these materials get the rectangle as a texture of
+    their own, repeated by the sampler."""
+    out: dict = {}
+    for mesh in model.meshes:
+        ku, kv = (2, 2) if mesh.uv_texels else (SW, SH)
+        for i0, i1, i2, mat in mesh.triangles:
+            if mat in out:
+                continue
+            lm = model.materials[mat]
+            if not lm.has_texture or lm.uv_type == 0x7F:
+                continue
+            rep_u, rep_v = lm.uv_type & 3 == 3, (lm.uv_type >> 2) & 3 == 3
+            if not (rep_u or rep_v):
+                continue
+            lo_u, hi_u, lo_v, hi_v = _mat_rect(lm)
+            if not (0 <= lo_u < hi_u <= W and 0 <= lo_v < hi_v <= H):
+                continue
+            us = _wrap_tri([mesh.uvs[i][0] * ku for i in (i0, i1, i2)], lo_u, hi_u)
+            vs = _wrap_tri([mesh.uvs[i][1] * kv for i in (i0, i1, i2)], lo_v, hi_v)
+            if ((rep_u and (min(us) < lo_u - 0.5 or max(us) > hi_u + 0.5))
+                    or (rep_v and (min(vs) < lo_v - 0.5 or max(vs) > hi_v + 0.5))):
+                out[mat] = (rep_u, rep_v)
+    return out
 
 
 def to_glb(model: ParsedLex, png: Optional[bytes], tex_size: tuple[int, int],
@@ -608,6 +707,34 @@ def to_glb(model: ParsedLex, png: Optional[bytes], tex_size: tuple[int, int],
         samplers_json.append({"magFilter": 9729, "minFilter": 9987,
                               "wrapS": 10497, "wrapT": 10497})
         textures_json.append({"sampler": 0, "source": 0})
+    # tiling materials: their rectangle cut out of the atlas, one image per
+    # rectangle, sampled with REPEAT on the axes the material repeats
+    tiled = _tiled_materials(model, SW, SH, W, H) if png else {}
+    tile_tex: dict[int, int] = {}
+    if tiled:
+        atlas = _png_pixels(png)
+        if atlas is None or (atlas[0], atlas[1]) != (W, H):
+            tiled = {}
+        cut: dict[tuple, int] = {}
+        wraps: dict[tuple, int] = {}
+        for mi in sorted(tiled):
+            lo_u, hi_u, lo_v, hi_v = _mat_rect(model.materials[mi])
+            key = (lo_u, hi_u, lo_v, hi_v) + tiled[mi]
+            if key not in cut:
+                w = hi_u - lo_u
+                crop = b"".join(atlas[2][(y * W + lo_u) * 4:(y * W + hi_u) * 4]
+                                for y in range(lo_v, hi_v))
+                images_json.append({"bufferView": add_view(_png_rgba(w, hi_v - lo_v, crop)),
+                                    "mimeType": "image/png"})
+                if tiled[mi] not in wraps:
+                    wraps[tiled[mi]] = len(samplers_json)
+                    samplers_json.append({"magFilter": 9729, "minFilter": 9987,
+                                          "wrapS": 10497 if tiled[mi][0] else 33071,
+                                          "wrapT": 10497 if tiled[mi][1] else 33071})
+                cut[key] = len(textures_json)
+                textures_json.append({"sampler": wraps[tiled[mi]],
+                                      "source": len(images_json) - 1})
+            tile_tex[mi] = cut[key]
     gl_materials: list[dict] = []
     for i, m in enumerate(model.materials):
         mat = {"name": f"mat{i}_u{m.umin}-{m.umax}_v{m.vmin}-{m.vmax}"
@@ -620,7 +747,7 @@ def to_glb(model: ParsedLex, png: Optional[bytes], tex_size: tuple[int, int],
         if not m.true_color:
             mat["alphaCutoff"] = 0.5
         if png and m.has_texture:
-            mat["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0}
+            mat["pbrMetallicRoughness"]["baseColorTexture"] = {"index": tile_tex.get(i, 0)}
         gl_materials.append(mat)
 
     for mesh in model.meshes:
@@ -640,9 +767,11 @@ def to_glb(model: ParsedLex, png: Optional[bytes], tex_size: tuple[int, int],
             verts: dict[tuple, int] = {}
             P, N, T, C, J, Wt, idx = [], [], [], [], [], [], []
             for tri in tris:
-                us = [mesh.uvs[i][0] * SW for i in tri]
-                vs = [mesh.uvs[i][1] * SH for i in tri]
-                if lm.has_texture:
+                ku, kv = (2, 2) if mesh.uv_texels else (SW, SH)
+                us = [mesh.uvs[i][0] * ku for i in tri]
+                vs = [mesh.uvs[i][1] * kv for i in tri]
+                own = mat in tile_tex    # coordinates relative to its own image
+                if lm.has_texture and not own:
                     us = _wrap_tri(us, lo_u, hi_u)
                     vs = _wrap_tri(vs, lo_v, hi_v)
                 for k, i in enumerate(tri):
@@ -651,7 +780,8 @@ def to_glb(model: ParsedLex, png: Optional[bytes], tex_size: tuple[int, int],
                         verts[key] = len(P)
                         P.append(mesh.positions[i])
                         N.append(mesh.normals[i])
-                        T.append((us[k] / W, vs[k] / H))
+                        T.append(((us[k] - lo_u) / (hi_u - lo_u), (vs[k] - lo_v) / (hi_v - lo_v))
+                                 if own else (us[k] / W, vs[k] / H))
                         C.append(mesh.colors[i])
                         J.append(mesh.joints[i])
                         Wt.append(mesh.weights[i])

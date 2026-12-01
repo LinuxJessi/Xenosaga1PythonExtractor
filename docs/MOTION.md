@@ -1,26 +1,134 @@
 # Motion
 
-Episode I's animation is decoded. Every clip on the disc is read to its last
-byte, and a clip made for a skeleton becomes a glTF animation on the armature
-the kit already writes for that model: one Blender action per clip, 30 keys a
-second.
+This page explains how the characters' animation comes out of the disc:
+how to get a walking, running KOS-MOS into Blender, what moves and what
+does not, and how sure we are of it.
+
+## In short
+
+* Every animation on the disc is decoded: 4,147 clips, each read to its
+  last byte.
+* A clip is one piece of motion, such as a walk, a run or a standing loop.
+  The game keeps clips in packs (`.fpk` files), one pack per character or
+  scene.
+* The kit puts the clips made for a character into that character's `.glb`
+  file (a 3D model file Blender opens). In Blender each clip is one action
+  on the skeleton, 30 frames a second.
+* Legs are worked out the way the game does it: each foot reaches for a
+  target. Hair, skirts and coats are not stored in the clips; the game
+  simulates them as the character moves, and the kit runs a copy of that
+  simulation.
+* Faces do not animate.
+* **Nothing here has been compared with the running game yet.** It looks
+  right in Blender. What that rests on is listed under
+  [What was checked](#what-was-checked).
 
 <img src="images/front/motion-kosmos-shion-walk.gif" height="300" alt="KOS-MOS and Shion playing clip 1 of their field packs, a walk-like cycle, rendered in Blender from the kit's .glb files">
 
-```sh
-python cli.py extract --iso GAME.iso --out out/ --code          # once
-python cli.py model  --dump out/dump --path 'char\pc\kosmos.lex' --out kosmos.glb
-python cli.py model  --dump out/dump --path 'char\pc\kosmos.lex' --out kosmos.glb \
-       --motion 'motion\kosmos_cf.fpk#1,3'                      # chosen pack, chosen slots
-python cli.py motion --dump out/dump --pack 'motion\kosmos_cf.fpk'   # what is in a pack
-python cli.py motion --dump out/dump --sweep                    # read every clip on the disc
-python cli.py browse --out out/ --kinds models                  # every model, with its motion
-```
+## Step by step
 
-Nothing here has been compared with the running game. What "plausible" rests
-on is listed under [What was checked](#what-was-checked).
+The friendliest walk-through, including what to click in Blender,
+is [A moving model, step by step](BLENDER.md#a-moving-model-step-by-step)
+in BLENDER.md. In short:
 
-## Where the format comes from
+1. **Unpack the disc** once. In the app: **Extract assets**. From a
+   terminal:
+
+   ```sh
+   python cli.py extract --iso GAME.iso --out out/ --code          # once
+   ```
+
+2. **Write one character with all their motion.** In the app: **One model
+   with its motion**, with the motion pack left empty. From a terminal:
+
+   ```sh
+   python cli.py model  --dump out/dump --path 'char\pc\kosmos.lex' --out kosmos.glb
+   ```
+
+   This writes KOS-MOS with every clip made for her skeleton.
+3. **Or pick the clips.** Name a pack and the slots you want after `#`:
+
+   ```sh
+   python cli.py model  --dump out/dump --path 'char\pc\kosmos.lex' --out kosmos.glb \
+          --motion 'motion\kosmos_cf.fpk#1,3'                      # chosen pack, chosen slots
+   ```
+
+   This writes KOS-MOS with clips 1 and 3 of her field pack only.
+4. **See what is in a pack.** In the app: **List or check the motion
+   packs**. From a terminal:
+
+   ```sh
+   python cli.py motion --dump out/dump --pack 'motion\kosmos_cf.fpk'   # what is in a pack
+   ```
+
+   This lists the pack's slots and how long each clip is.
+5. **Check every clip on the disc** (optional). This reads all 4,147 and
+   reports any that do not read cleanly:
+
+   ```sh
+   python cli.py motion --dump out/dump --sweep                    # read every clip on the disc
+   ```
+
+6. **Or write every model with its motion.** In the app: **Convert for
+   browsing** with **Models** ticked. From a terminal:
+
+   ```sh
+   python cli.py browse --out out/ --kinds models                  # every model, with its motion
+   ```
+
+## How it works, in plain words
+
+**Where the knowledge comes from.** The game's program on the USA disc
+still has its function names inside. So the motion format was read from
+the game's own code that plays it, not guessed from the files.
+
+**What a clip holds.** For each joint of the skeleton, a clip stores how
+it moves over time: where it is, how it is turned, and how big it is. Some
+values are a single number, others are a list of keys (a value at a given
+moment) with a rule for the smooth path between them.
+
+**Which clips a character gets.** Each clip names the skeleton it was
+made for, such as `KOSMOS`. The kit gives a character every clip from the
+`motion\` folder made for its skeleton, using the same test the game uses.
+171 of the 1,317 models on the USA disc get motion this way. KOS-MOS gets
+37 clips, Ziggy 96. Cutscene motion (`mtnpack\`) is only added when you
+name the pack, because one pack holds every character in a scene.
+
+**Legs.** The clips do not store how the thigh and shin turn. They store
+a target near each foot, and the game bends the leg so the foot reaches
+it. The kit does the same sum and saves the result in the action. So a
+leg cannot be copied joint by joint from the clip; it has to be solved.
+
+**Hair, skirts and coats.** The game moves these with a small physics
+simulation while a clip plays: gravity, a pull back toward their shape,
+and pushes that keep them out of the body and legs. The kit has a port
+(a line-by-line copy in Python) of that simulation and saves where it puts
+each strand and hem. That is why Jr.'s coat swings clear of his legs.
+Wind is off.
+
+**Faces.** A face is a separate small model that the game hangs on the
+head. The kit merges it into the body, so it follows the head. Eyes and
+mouths do not move.
+
+## Good to know
+
+* Nothing has been compared with the running game in PCSX2 (the PS2
+  emulator): not the poses, not the timing, not the hair simulation.
+* The clips have no names on the disc beyond slot numbers. "Walk", "run"
+  and "jump" on these pages describe what the renders look like.
+* Blender shows the pose at each of the 30 frames a second. Between frames
+  it draws a straight line, which can soften a sudden jump in a few
+  cutscene clips.
+* Clips made for a different skeleton can be added by name, but are less
+  certain than a clip made for that skeleton.
+* The full list of limits is under [What is not done](#what-is-not-done).
+
+## Technical details
+
+The rest of this page is for people who want the exact format and the
+game functions behind it.
+
+### Where the format comes from
 
 The USA executable keeps its function names, so the format was read from the
 code that plays it and not guessed from the files. The functions, by the
@@ -38,7 +146,7 @@ executable's own names:
 | `CUR_MATRIX_*`, `alignXAxis` | the matrix operations those use |
 | `ACT_setRelation`, `JC_face` | a face model follows block 48 of the body |
 
-## Packs and clips
+### Packs and clips
 
 Motion lives in `.fpk` files: 248 on the USA disc (176 in `motion\`, the
 field and battle sets; 65 in `mtnpack\`, one per cutscene; 7 in `nisimori\`,
@@ -120,7 +228,7 @@ property of the disc's clips, not a rule of the game: the game reads only the
 bits `JNT_getVal` consults for the block's `.jnt` type (table below). The kit
 checks that the two agree for every body block before it poses a clip.
 
-## From values to a pose
+### From values to a pose
 
 The values mean nothing without the `.jnt`, because the block's type decides
 what is read and what it does:
@@ -249,7 +357,7 @@ about as far. The game runs the
 same arithmetic on the same blocks, but this has not been checked in the
 running game.
 
-## What the kit writes
+### What the kit writes
 
 `fcv.bake` poses every frame from first to last (through `fcv.simulate`
 when the skeleton has hair and cloth chains) and writes, per block the
@@ -317,7 +425,7 @@ skeleton every frame. The kit merges faces into their bodies, so in the
 `.glb` each face weight group is a small bone under block 48 and the face
 follows the head as one piece. Eyes and mouths do not animate.
 
-## What was checked
+### What was checked
 
 | Check | Result |
 |---|---|
@@ -334,7 +442,7 @@ follows the head as one piece. Eyes and mouths do not animate.
 The clips have no names on the disc beyond their slot numbers, so "walk",
 "run" and "jump" describe what the renders look like.
 
-## What is not done
+### What is not done
 
 * **No comparison with the running game.** The pose matches the path the
   decomp shows the game taking for a character (`JNT_computeMatrix`, then
@@ -362,7 +470,7 @@ The clips have no names on the disc beyond their slot numbers, so "walk",
 * **Motion on a model with a captured pose.** If a `.pose.json` sits beside
   the `.jnt` the model is written in that pose and gets no motion.
 
-## Remaking the front-page pictures
+### Remaking the front-page pictures
 
 ```sh
 python cli.py model --dump out/dump --path 'char\pc\kosmos.lex' --out kosmos.glb \

@@ -1,5 +1,24 @@
 # Xenosaga Episode I — format reference (deep notes)
 
+**What this page is.** This page is for people who want to write their
+own tools for the game's files, or check how the kit reads them. It lists
+the exact layout of every file format the kit understands, byte by byte,
+with the evidence for each. You do not need it to use the kit. To look at
+what the kit gives you, read [BROWSING.md](BROWSING.md); to open models,
+[BLENDER.md](BLENDER.md).
+
+**What's here**
+
+* The disc's index (TOC), the ARX compression and the repack rules.
+* Textures (XTX), scene archives, models (LEX), skeletons (JNT) and
+  motion (FPK/FCV).
+* The Java script containers (FL00), streamed voice, the sequenced
+  music and the movies.
+* Fonts, mails, rebuilding scripts, the code overlays and their strings,
+  and the battle screen's font.
+
+The rest of the page is the original working notes, unchanged.
+
 Working notes behind the README's format summaries: exact offsets, layouts,
 and the verification evidence, so none of it has to be re-derived. All
 byte orders little-endian unless stated. Credit where formats were learned
@@ -310,9 +329,30 @@ MeshHeader 0x190 at each mesh addr: bone_name[32] @0; u32 weight_format
   into the matrix pairs); u16 bone_table[32] @0x30 (bone_table[0] =
   bone_idx+1, then the weight-group ids this mesh skins to); float
   max/min/orig @0x70/0x80/0x90; u8 vertex_format @0xC0 (& 0xF0: 0x80 =
-  floats with normals, 0x10 = no normals, byte colours); MaterialColor
-  3×RGBA floats @0xD0; PaletteInfo @0x120 (pal2 @+4, pal @+5); UVInfo
-  @0x130 (16 B); group_name[32] @0x150; material_name[32] @0x170.
+  floats with normals, 0x10 = no normals, byte colours, 0x30 = 0x10 plus
+  one more upload); MaterialColor 3×RGBA floats @0xD0; PaletteInfo @0x120
+  (pal2 @+4, pal @+5); UVInfo @0x130 (16 B); group_name[32] @0x150;
+  material_name[32] @0x170.
+  PaletteInfo and UVInfo are GS register values (found 2026-11-21 by
+  decoding all 36,708 distinct materials on the disc as registers):
+    PaletteInfo = TEX0: TBP0 bits 0-13 (0 here; the in-stream material
+      blocks carry the VRAM address, 14336), TBW 14-19, PSM 20-25 (0x13
+      PSMT8, 0 CT32, 0x14 PSMT4 in a few files), TW 26-29, TH 30-33
+      (1024 x 256 or 1024 x 512 for PSMT8; 512 wide for CT32), CBP 37-50.
+      "pal" is CBP bits 3-10 and "pal2" bit 7 is CBP bit 2: the CLUT's
+      block address relative to the texture, which is where the 16 x 16
+      palette tile sits on the canvas. A CT32 material has CBP all ones.
+      pal == 0xFF alone does not mean true colour: a PSMT8 material with
+      its CLUT at CBP 2040-2047 has it too (22 map files).
+    UVInfo = CLAMP: WMS bits 0-1, WMT 2-3, MINU 4-13, MAXU 14-23, MINV
+      24-33, MAXV 34-43. Mode 2 (REGION_CLAMP): the rectangle is
+      MIN..MAX. Mode 3 (REGION_REPEAT): MIN is a mask and MAX the origin,
+      so the rectangle is origin..origin+mask+1 and the texture repeats
+      inside it. The two axes can differ (first byte 0x_B, 0x_E). First
+      byte 0x0A/0x8A = clamp on both axes, 0xFF = repeat on both, 0x7F =
+      the eyelash strips (read by their own rule). Raw V coordinates of a
+      repeating material sit one period below its rectangle, at every
+      rectangle height (16, 32, 64 rows): the wrap brings them in.
 Mesh data: VU1 display list of VIF codes (u16 imm, u8 num, u8 cmd):
   0x00 NOP, 0x01 STCYCL, 0x20 STMASK (+4 B), 0x6x/0x7x UNPACK (type =
   cmd & 0xF: components = (type>>2)+1, bytes = (4,2,1)[type&3]; VU addr
@@ -328,7 +368,15 @@ Mesh data: VU1 display list of VIF codes (u16 imm, u8 num, u8 cmd):
       upload C (weights) when weight_format != 0. (A single upload may
       hold A+B+C back to back.)
     vertex_format 0x10: A = count × float4 (x,y,z,u); B = count × float v;
-      C/D = colours as bytes (/128) and weights.
+      C/D = colours as bytes (/128) and weights. Two map files
+      (MC_DYU04, MC_DYU04B) send B as count × float4 (nx,ny,nz,v), told
+      apart by its size. Two more (MC_UMN01, MC_UMN02) tag their meshes
+      0x10 but send every batch as the single 0x80-style upload, four
+      float4 rows per vertex (x,y,z,u / nx,ny,nz,v / RGBA / one more).
+    vertex_format 0x30 (six meshes, MC_BTL01 and MC_KUK12): the 0x10
+      uploads plus one of count × float3, which is not interpreted.
+    A mesh whose TEX0 has PSM 0 and TW = TH = 0 gives u,v in texels of
+      the CT32 canvas, not fractions (they fill its CLAMP rectangle).
   weight_format 1: C = count × 4 u32 bone refs, then count × 4 float
     weights; 3: count × 4 u32 refs (weight 1.0 each); 5: per vertex 2 u32
     refs + 2 float weights. A bone ref r maps to bone_table[r/4 - 184 + 1]
@@ -782,6 +830,74 @@ burnable (emulators do not care). The idea of relocating instead of
 rebuilding is XS1KOR's; the append placement is this kit's, forced by the
 packed layout.
 
+**Sector numbers from layer 1 on (2026-11-30).** The sector in the TOC is
+the console's, and from layer 1 on the console counts 16 ahead of the
+image file. The disc's own CD/DVD driver does it (`CDVDMAN` inside
+`IOP\IOPRP24D.IMG`):
+
+* It reads the first sector number of layer 1 from the disc's layer
+  information. Its log string calls it `Layer1_LSN`. On this disc it is
+  2,077,328: the volume-space count of layer 0, and the sector of
+  layer 1's PVD.
+* The routine at module `.text` 0x2A28 (its log string:
+  `sceCdLsnDualChg lsn %d: change lsn %d`) takes 16 off every sector
+  number at or past `Layer1_LSN` before the drive is asked. `sceCdRead`
+  calls it, and so do the stream reader and, through `sceCdRead`, the
+  `cdrom0:` file reads.
+* For a layer-1 search the file system takes `Layer1_LSN` as the base of
+  the volume (`CD_newmedia` reads the PVD at base + 16), so the sector of
+  a layer-1 directory record counts from there.
+
+So layer 1 is a normal ISO9660 volume with its PVD at its own sector 16,
+and its first 16 sectors fall on the last 16 of layer 0. `XENOSAGA.20`
+has record sector 271. The game gets 2,077,599 for it. The file is at
+image sector 2,077,583.
+
+| what the game reads | sector number it uses | sector of the image file |
+|---|---|---|
+| below 2,077,328 | n | n |
+| 2,077,328 and up | n | n − 16 |
+
+Inside one layer the 16 cancels out: a chain-2 object is at TOC file +
+entry sector in both counts. It shows when a layer-0 chain points into
+layer 1, and a grown object of chain 0 or 1 does exactly that, because
+the end of the image is layer 1. Its TOC sector must be the image sector
+plus 16, less the TOC file's sector. Until 2026-11-30 the kit left the 16
+out, and the game read such an object 16 sectors early. `iso9660.py` has
+the two conversions (`IsoImage.lsn_of`, `sector_of`), the chain readers
+and `patch_iso` use them, and `repack.console_read` works the same
+address out from the raw volume descriptors as a cross-check. A plain
+file of the layer-0 volume moved to the end of the image
+(`repack.relocate_fs_file`) follows the same rule: its directory record
+holds the image sector plus 16.
+
+Seen on PCSX2 2.9.175 (its log reports the second layer at sector
+0x1FB290 = 2,077,328), each time New Game and the first cutscene:
+
+* `SCE01001.evt` with its retail bytes, moved to the end, TOC sector
+  without the 16: the scene never starts. The game shows the map and the
+  radar.
+* The same image with 16 added to the TOC sector: the scene plays.
+* A Polish build by `cli.py tx-build` that moves `SCE01001.evt` (chain 1)
+  and `ST0210.evt` (chain 0): the cutscene and the first field windows
+  show the translated text.
+* `OV01.OVL` with its retail bytes, moved to the end, record without the
+  16: the emulator stops after New Game with `TLB Miss, pc=0xa80010`.
+  With the 16: the scene plays.
+
+Not tried: a moved object of chain 2, a console, and a burned disc.
+
+**The room for one scene's script.** `SCRIPT_init` (0x261348 in
+`SLUS_204.69`) sets 0x2D000 bytes (184,320) aside for each of the two
+scene scripts in memory, and `loadScriptCD` / `loadScriptCD2` read the
+`.evt` file whole into that room, rounded up to sectors. Nothing checks
+the size. The largest container on the disc is `SCE03003D.evt`, 171,810
+bytes; `SCE02038.evt` has 163,320 and `ST2110.evt` 144,657. So a
+container may grow on the disc, and it may not grow past 184,320 bytes.
+The build refuses a bigger one (`txfam_evt.container_problems`). This is
+read from the executable. A container over the room was not tried in the
+game.
+
 ## Code overlays `OV01`-`OV12` and the strings in them (`ovltext.py`)
 
 Five plain ELF files at the disc root, loaded by `xglCdLoadOverlay` with
@@ -808,8 +924,11 @@ reference repointed; a shared `lui` whose high half would have to change
 blocks the move and is reported instead. On the ISO the overlay is
 written back in place when the next extent leaves room (870 bytes after
 OV01) or appended to the image with its directory record's extent and
-length repointed (`repack.relocate_fs_file`). Verified on PCSX2: seven
-OV01 strings moved to 0xA5B8F8+ and drawn by the battle menu.
+length repointed (`repack.relocate_fs_file`; the record holds the image
+sector plus 16, see *Sector numbers from layer 1 on*). Verified on PCSX2:
+seven OV01 strings moved to 0xA5B8F8+ and drawn by the battle menu; and
+on 2026-11-30 an unchanged OV01 moved to the end of the image, with which
+New Game reaches the first cutscene.
 
 The boot ELF cannot grow that way. Its three `PT_LOAD`s are `.text`
 (0x200000-0x338588), the data segment (0x338600, 0x1A3ED8 bytes in the

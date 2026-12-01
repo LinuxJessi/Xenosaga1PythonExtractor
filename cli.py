@@ -22,6 +22,10 @@ Usage:
     python cli.py subs-template --src MOVIE.pss --out MOVIE.srt [--cue-seconds 5]
     python cli.py subs-burn --src MOVIE.pss --srt MOVIE.srt --out MOVIE.dub.pss
                             [--max-bytes N]
+    python cli.py dialogue --iso GAME.iso --out LINES [--only ST0210] [--all]
+    python cli.py text-coverage --iso GAME.iso [--scan] [--tsv OUT.tsv]
+    python cli.py texture-import --iso GAME.iso --tree EDITED --out MODDED.iso [--dry-run]
+    python cli.py texture-import --iso GAME.iso --verify-roundtrip [--limit 40]
     python cli.py model --dump OUTDIR/dump --path 'char\\pc\\kosmos.lex' --out kosmos.glb
                         [--motion 'motion\\kosmos_cf.fpk#1,5'] [--no-motion]
     python cli.py motion --dump OUTDIR/dump (--sweep | --pack 'motion\\kosmos_cf.fpk')
@@ -525,6 +529,39 @@ def cmd_music_export(args) -> int:
     return 0
 
 
+def cmd_dialogue(args) -> int:
+    import dialogue
+
+    try:
+        dialogue.export(args.iso, args.out, args.only, args.all)
+    except dialogue.DialogueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_text_coverage(args) -> int:
+    import coverage
+
+    return coverage.cmd(args.iso, args.scan, args.tsv)
+
+
+def cmd_texture_import(args) -> int:
+    import teximport
+
+    try:
+        if args.verify_roundtrip:
+            return teximport.verify_roundtrip(args.iso, args.limit)
+        if not args.tree:
+            print("error: --tree is required (the folder of edited PNGs)", file=sys.stderr)
+            return 2
+        return teximport.run(args.iso, args.tree, args.out, args.dry_run, args.guessed,
+                             args.sweep, args.code, args.grow)
+    except teximport.TexImportError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
+
 def cmd_model(args) -> int:
     """One model of an extracted dump -> .glb, with its motion clips."""
     import fcv
@@ -589,6 +626,9 @@ def main() -> int:
                      ("region", cmd_region),
                      ("model", cmd_model),
                      ("motion", cmd_motion),
+                     ("dialogue", cmd_dialogue),
+                     ("text-coverage", cmd_text_coverage),
+                     ("texture-import", cmd_texture_import),
                      ("self-test", cmd_self_test),
                      ("music-export", cmd_music_export)):
         p = sub.add_parser(name)
@@ -772,6 +812,36 @@ def main() -> int:
             p.add_argument("--bottom", type=int, default=28,
                            help="pixels between the cue and the bottom edge")
             p.add_argument("--keep-cues", help="also write the rendered cue PNGs here")
+        if name == "dialogue":
+            p.add_argument("--out", required=True,
+                           help="folder for the transcripts, order.txt and dialogue.csv")
+            p.add_argument("--only", action="append", metavar="CONTAINER",
+                           help="one scene container (ST0210, SCE01001); repeatable")
+            p.add_argument("--all", action="store_true",
+                           help="keep debug prints and developer menus in the transcripts")
+        if name == "text-coverage":
+            p.add_argument("--scan", action="store_true",
+                           help="also measure the prose no text tool reaches (reads the "
+                                "whole disc: minutes)")
+            p.add_argument("--tsv", help="also write the rows as a tab-separated file")
+        if name == "texture-import":
+            p.add_argument("--tree", help="folder of edited PNGs (a browse/textures_png tree)")
+            p.add_argument("--out", help="patched copy of the image to write")
+            p.add_argument("--dry-run", action="store_true",
+                           help="report what would be written; write nothing")
+            p.add_argument("--guessed", action="store_true",
+                           help="also write edits where the exporter guessed the palette")
+            p.add_argument("--sweep", choices=("files", "none"), default="files",
+                           help="files: also write byte-identical copies in other objects "
+                                "(default); none: only the named objects")
+            p.add_argument("--code", help="the extract --code folder (browse/code), when "
+                                          "the PNGs were exported with it")
+            p.add_argument("--grow", action="store_true",
+                           help="relocate an object that no longer fits its sectors")
+            p.add_argument("--verify-roundtrip", action="store_true",
+                           help="prove the write path on sheets of this disc; writes nothing")
+            p.add_argument("--limit", type=int, default=40,
+                           help="sheets --verify-roundtrip samples (0 = all)")
         if name == "layer1-patch":
             p.add_argument("--out", required=True, help="patched ISO to write")
             p.add_argument("--index", type=int, help="movie index (see layer1-list)")

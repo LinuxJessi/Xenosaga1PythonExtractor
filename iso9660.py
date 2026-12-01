@@ -13,6 +13,20 @@ the second half of the cutscenes, voices and movies). Both volumes are
 walked here; layer-1 files get absolute LBAs so reads need no special
 casing. ``carve.py`` predates this and still scans layer 1 raw; both views
 agree on the bytes.
+
+Sector numbers on a dual-layer disc. An ``IsoFile.lba`` is a sector of the
+image file. The console counts differently from layer 1 on: its CD/DVD
+driver (``CDVDMAN`` in ``IOP\IOPRP24D.IMG``, the routine that logs
+``sceCdLsnDualChg``, module .text 0x2A28) takes 16 off every sector number
+at or past the first one of layer 1 before it asks the drive, and its
+file system counts a layer-1 record from that first number (the layer-0
+volume-space count, where layer 1's PVD sits). So a layer-1 volume keeps
+its own sector 16 for its PVD while its first 16 sectors fall on the end
+of layer 0. ``lsn_of`` / ``sector_of`` convert between the two counts;
+anything that writes a sector number the game will read (a TOC entry, a
+directory record) must use the console's count. Inside one layer the two
+agree, which is why only an object moved from a layer-0 chain into layer 1
+ever showed the difference (docs/FORMATS.md, "TOC: three chains").
 """
 from __future__ import annotations
 
@@ -24,6 +38,7 @@ from pathlib import Path
 from typing import Dict, Iterator, Optional
 
 SECTOR = 2048
+LAYER1_SKEW = 16    # what CDVDMAN takes off a sector number at or past layer 1's first
 
 # PS2 boot executables are named <region>_<num>.<num>: SLUS_204.69 (USA),
 # SLPS_251.60 (JP), SLES_*, SCPS_*, etc.
@@ -52,18 +67,22 @@ class IsoImage:
         root_lba = struct.unpack_from("<I", pvd, 158)[0]
         root_len = struct.unpack_from("<I", pvd, 166)[0]
         self.files: Dict[str, IsoFile] = {}
-        for f in self._walk(root_lba, root_len, ""):
-            self.files[f.path] = f
         # second volume (DVD-9 layer 1): PVD sits at layer 0's volume end,
-        # its LBAs are relative to 16 sectors before that PVD
+        # its LBAs are relative to 16 sectors before that PVD. Found before
+        # the first walk: a layer-0 record may point into layer 1 (a file
+        # moved to the end of the image), in the console's count
         self.layer2_base: Optional[int] = None
         self.layer2_pvd_sector: Optional[int] = None
         l2 = self.volume_sectors
-        if (l2 + 1) * SECTOR <= len(self.mm) and self.mm[l2 * SECTOR + 1:l2 * SECTOR + 6] == b"CD001":
-            pvd2 = self.mm[l2 * SECTOR:(l2 + 1) * SECTOR]
-            base = l2 - 16
-            self.layer2_base = base
+        dual = (l2 + 1) * SECTOR <= len(self.mm) and self.mm[l2 * SECTOR + 1:l2 * SECTOR + 6] == b"CD001"
+        if dual:
+            self.layer2_base = l2 - LAYER1_SKEW
             self.layer2_pvd_sector = l2
+        for f in self._walk(root_lba, root_len, ""):
+            self.files[f.path] = f
+        if dual:
+            pvd2 = self.mm[l2 * SECTOR:(l2 + 1) * SECTOR]
+            base = self.layer2_base
             self.layer2_volume_sectors = struct.unpack_from("<I", pvd2, 80)[0]
             r_lba = struct.unpack_from("<I", pvd2, 158)[0]
             r_len = struct.unpack_from("<I", pvd2, 166)[0]
@@ -91,7 +110,10 @@ class IsoImage:
             if nl == 1 and d[i + 33] in (0, 1):  # "." / ".."
                 i += rl
                 continue
-            elba = struct.unpack_from("<I", d, i + 2)[0] + base
+            elba = struct.unpack_from("<I", d, i + 2)[0]
+            # image sector: a layer-1 record counts from its volume's start,
+            # a layer-0 record is in the console's count
+            elba = elba + base if layer else self.sector_of(elba)
             elen = struct.unpack_from("<I", d, i + 10)[0]
             is_dir = bool(d[i + 25] & 2)
             name = d[i + 33 : i + 33 + nl].decode("ascii", "replace").split(";")[0]
@@ -100,6 +122,24 @@ class IsoImage:
             if is_dir:
                 yield from self._walk(elba, elen, prefix + name + "\\", base, layer)
             i += rl
+
+    # -- sector numbers -------------------------------------------------------
+
+    @property
+    def layer1_lsn(self) -> Optional[int]:
+        """First sector number of layer 1 as the console counts (None on a
+        single-layer image): the layer-0 volume-space count."""
+        return self.layer2_pvd_sector
+
+    def sector_of(self, lsn: int) -> int:
+        """Image sector the console reads when the game asks for ``lsn``."""
+        l1 = self.layer2_pvd_sector
+        return lsn - LAYER1_SKEW if l1 is not None and lsn >= l1 else lsn
+
+    def lsn_of(self, sector: int) -> int:
+        """Sector number the game must ask for to get image sector ``sector``."""
+        l1 = self.layer2_pvd_sector
+        return sector + LAYER1_SKEW if l1 is not None and sector >= l1 else sector
 
     # -- reads --------------------------------------------------------------
 

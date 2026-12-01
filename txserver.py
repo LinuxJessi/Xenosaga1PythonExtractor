@@ -733,6 +733,11 @@ def _clean_profile(p: dict) -> dict:
     for k in ("alphabet", "lacking", "sample"):
         out[k] = str(out.get(k) or "")
     out["fonts"] = list(out.get("fonts") or [])
+    try:
+        import txtarget as tt
+        out["tight"] = out["script"] in tt.TIGHT_SCRIPTS      # the default the build uses (resolve_target)
+    except Exception:
+        out["tight"] = False
     for k in ("script_name", "aliases", "region", "regions", "speakers", "notes"):
         if p.get(k):
             out[k] = p[k]
@@ -965,14 +970,44 @@ _ODD_WORDS = ("mono", "typewriter", "courier", "black", "narrow", "condensed", "
               "unicode ms", "symbol", "dings", "webdings", "bodoni", "didot", "rounded")
 
 
+_NAME_PART = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+
+
+def _named_after(name: str, words: List[str]) -> bool:
+    """True when ``name`` (a font family or file name) carries one of ``words``
+    as whole parts of the name: "Noto Sans Cherokee", "NotoSansNKo-Regular" and
+    "Arial Hebrew" are named after Cherokee, N'Ko and Hebrew. A word inside a
+    longer one does not count ("Palatino" is not named after Latin, which used
+    to put that serif face first for every Latin-script language). The same
+    rule as the Episode II and III kits."""
+    parts = [t.lower() for t in _NAME_PART.findall(name or "")]
+    flat = "".join(parts)
+    starts, ends, n = set(), set(), 0
+    for t in parts:
+        starts.add(n)
+        n += len(t)
+        ends.add(n)
+    for w in words:
+        w = re.sub(r"[^a-z0-9]", "", (w or "").lower())
+        if len(w) < 3:
+            continue
+        i = flat.find(w)
+        while i >= 0:
+            if i in starts and i + len(w) in ends:
+                return True
+            i = flat.find(w, i + 1)
+    return False
+
+
 def rank_fonts(chars: str, prefer: List[str], limit: int = 14) -> List[dict]:
     """Installed faces ranked by how many of ``chars`` they draw; ties go to a
-    family named after the language or script (``prefer``), then Noto, then
-    Regular styles. -> [{path, face, family, style, label, covers, missing}]"""
+    family named after the language or script (``prefer``, whole name parts:
+    ``_named_after``), then Noto, then Regular styles.
+    -> [{path, face, family, style, label, covers, missing}]"""
     need = [c for c in dict.fromkeys(chars) if _drawn(c)]
     if not need:
         return []
-    words = [w.lower() for w in prefer if w and len(w) > 2]
+    words = [w for w in prefer if w and len(w) > 2]
     rows = []
     for f in _all_faces():
         cm = f["_cmap"]
@@ -980,8 +1015,7 @@ def rank_fonts(chars: str, prefer: List[str], limit: int = 14) -> List[dict]:
         if not have:
             continue
         fam = f["family"] or Path(f["path"]).stem
-        named = any(w in (fam + " " + Path(f["path"]).stem).lower().replace(" ", "")
-                    or w in fam.lower() for w in [x.replace(" ", "") for x in words] + words)
+        named = _named_after(fam, words) or _named_after(Path(f["path"]).stem, words)
         low = fam.lower()
         clear = next((i for i, c in enumerate(_CLEAR_FAMILIES) if low.startswith(c)), len(_CLEAR_FAMILIES))
         odd = any(w in low for w in _ODD_WORDS)
@@ -1046,7 +1080,7 @@ def target_preview(iso: str, target_in: dict, text: str, face: str = "font1") ->
     cov = tt.coverage(text, t, tc.FIELD, face, ttf=ttf, ttf_face=t.get("face", 0))
     info = {"native": cov["native"], "glyph": "".join(c for c in cov["glyph"] if _drawn(c)),
             "impossible": cov["impossible"], "missing": cov.get("missing_in_font") or "",
-            "kind": t["kind"], "rtl": bool(t.get("rtl")),
+            "kind": t["kind"], "rtl": bool(t.get("rtl")), "tight": bool(t.get("tight")),
             "font_label": _font_label(ttf, t.get("face", 0)) if ttf else ""}
     if cov["impossible"]:
         what = ("the game font has no letter for it and this language is set up as built in: "
@@ -1596,6 +1630,28 @@ def selftest(iso: Optional[str]) -> int:
         except urllib.error.HTTPError as e:
             return e.code, e.read()
 
+    check(not _named_after("Palatino", ["Latin"]) and not _named_after("Hannotate SC", ["Han"])
+          and _named_after("Noto Sans NKo", ["N'Ko"]) and _named_after("NotoSansCherokee-Regular", ["Cherokee"])
+          and _named_after("Apple SD Gothic Neo", ["Apple SD Gothic Neo"]) and _named_after("Arial Hebrew", ["Hebrew"])
+          and _named_after("Noto Sans Cherokee", ["Noto Sans"]),
+          "font ranking: a family is named after a language only by whole name parts (Palatino is not Latin)")
+    # the ranking itself, on three made-up faces that all draw the letters: the page sends the
+    # language's Noto families, its name and its script name as the preference words
+    fake_faces = [{"path": f"/fonts/{n.replace(' ', '')}.ttf", "face": 0, "family": n, "style": "Regular",
+                   "noto": n.startswith("Noto"), "_cmap": frozenset(map(ord, "ąęł"))}
+                  for n in ("Palatino", "Helvetica", "Noto Sans")]
+    real_label = globals()["_font_label"]
+    with _CMAP_LOCK:
+        real_faces, _FONT_ALL["faces"] = _FONT_ALL["faces"], fake_faces
+    globals()["_font_label"] = lambda p, f=0: Path(p).stem
+    try:
+        got_rank = [f["family"] for f in rank_fonts("ąęł", ["Noto Sans", "Noto Serif", "Polish", "Latin"])]
+    finally:
+        globals()["_font_label"] = real_label
+        with _CMAP_LOCK:
+            _FONT_ALL["faces"] = real_faces
+    check(got_rank == ["Noto Sans", "Helvetica", "Palatino"],
+          f"font ranking for a Latin-script language: the Noto family, then plain Helvetica, then Palatino ({got_rank})")
     st, raw = req("GET", "/tx/detect")
     check(st == 200 and isinstance(json.loads(raw).get("discs"), list), "GET /tx/detect")
     st, page = req("GET", "/editor")
@@ -1655,6 +1711,77 @@ def selftest(iso: Optional[str]) -> int:
         check(st == 200 and back.get("applied") == 1 and
               back["project"]["translations"][edit["id"]]["text"] == "Élan « ¿sí? »\nœ",
               f"TSV export/import round-trip ({back.get('problems')})")
+    # joining letters ("letters touch"): the language list carries the default the build uses,
+    # and a project's own setting reaches the resolved target
+    st, raw = req("GET", "/tx/languages")
+    langs = {p["code"]: p for p in json.loads(raw).get("languages", [])} if st == 200 else {}
+    check(st == 200 and langs.get("ar", {}).get("tight") is True and langs.get("nqo", {}).get("tight") is True
+          and langs.get("hi", {}).get("tight") is True and langs.get("ru", {}).get("tight") is False
+          and langs.get("fr", {}).get("tight") is False,
+          "GET /tx/languages: letters touch is the default for Arabic, N'Ko and Hindi, not for Russian or French")
+    check(resolve_target_body({"code": "ar", "font": "x.ttf"})["tight"] is True
+          and resolve_target_body({"code": "ar", "font": "x.ttf", "tight": False})["tight"] is False
+          and resolve_target_body({"code": "ru", "font": "x.ttf", "tight": True})["tight"] is True,
+          "the project's own letters-touch setting wins over the language's default")
+    page_s = page.decode("utf-8", "replace")
+    check("letters touch (joining scripts)" in page_s and "'tight'" in page_s and "function tightOf(" in page_s,
+          "the page has the letters-touch box and saves it in the project's target")
+    # right-to-left languages: left-aligned unless the project asks for right; the page says why
+    check(resolve_target_body({"code": "ar", "font": "x.ttf"})["align"] == "left"
+          and resolve_target_body({"code": "nqo", "font": "x.ttf"})["align"] == "left"
+          and resolve_target_body({"code": "he", "font": "x.ttf"})["align"] == "left"
+          and resolve_target_body({"code": "ar", "font": "x.ttf", "align": "right"})["align"] == "right",
+          "a right-to-left target is left-aligned by default and right-aligned when the project says so")
+    check("if (t.rtl && !t.align)" not in page_s and "function alignOf(" in page_s and "right-align dialogue" in page_s
+          and "ALIGN_CAUTION" in page_s and "that scene did not start" in page_s and "paintAlign" in page_s,
+          "the page no longer turns right alignment on by itself, and shows a caution beside the option")
+    import txtarget as _tt
+    m = re.search(r"const TIGHT_SCRIPTS = new Set\(\[([^\]]*)\]\)", page_s)
+    check(bool(m) and set(re.findall(r"'(\w+)'", m.group(1))) == set(_tt.TIGHT_SCRIPTS),
+          "the page's list of joining scripts is txtarget's")
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if node:
+        with tempfile.TemporaryDirectory() as td:
+            js = Path(td) / "page.js"
+            js.write_text("\n;\n".join(re.findall(r"<script[^>]*>(.*?)</script>", page_s, re.S)), encoding="utf-8")
+            r = subprocess.run([node, "--check", str(js)], capture_output=True, text=True)
+            check(r.returncode == 0, "the page script parses (node --check)" + ("" if r.returncode == 0 else ": " + r.stderr.strip()[:300]))
+            rules = page_s[page_s.index("const TIGHT_SCRIPTS"):page_s.index("function tightOf(")] \
+                + re.search(r"function tightOf\(t, l\) \{.*?\}\n", page_s, re.S).group(0) \
+                + "console.log(JSON.stringify([tightOf({script: 'Arab'}, {tight: true}), " \
+                  "tightOf({script: 'Arab', tight: false}, {tight: true}), tightOf({script: 'Latn'}, {tight: false}), " \
+                  "tightOf({script: 'Nkoo'}, {}), tightOf({script: 'Latn', tight: true}, {})]))"
+            (Path(td) / "rules.js").write_text(rules, encoding="utf-8")
+            r = subprocess.run([node, str(Path(td) / "rules.js")], capture_output=True, text=True)
+            got = json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else None
+            check(got == [True, False, False, True, True],
+                  f"letters touch on the page: the project's setting first, else the language's default ({got})")
+            # the Language setup's own pick(), run on stand-ins: choosing a right-to-left language sets no
+            # alignment; an alignment the project already asks for is kept for the same language only
+            mp = re.search(r"\n  const pick = \(p, keepFont\) => \{.*?\n  \};\n", page_s, re.S)
+            ma = re.search(r"function alignOf\(t\) \{.*?\}\n", page_s)
+            if mp and ma:
+                prog = ma.group(0) + "const tryIn = {dataset: {}, value: ''}; let w = {target: {}, lang: {}, fontLabel: ''};\n" \
+                    "const paintList = () => {}, paintChosen = () => {}, paintFont = () => {}, queueTry = () => {};\n" \
+                    + mp.group(0) + \
+                    "const ar = {code: 'ar', kind: 'script', script: 'Arab', rtl: true, sample: 'x'};\n" \
+                    "const he = {code: 'he', kind: 'script', script: 'Hebr', rtl: true, sample: 'y'};\n" \
+                    "const out = []; pick(ar); out.push([w.target.align === undefined, alignOf(w.target)]);\n" \
+                    "w.target.align = 'right'; w.target.font = 'f.ttf'; pick(ar); out.push([w.target.align, alignOf(w.target), w.target.font]);\n" \
+                    "pick(he); out.push([w.target.align === undefined, alignOf(w.target), w.target.code]);\n" \
+                    "console.log(JSON.stringify(out));\n"
+                (Path(td) / "pick.js").write_text(prog, encoding="utf-8")
+                r = subprocess.run([node, str(Path(td) / "pick.js")], capture_output=True, text=True)
+                got = json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else r.stderr.strip()[:300]
+                check(got == [[True, "left"], ["right", "right", "f.ttf"], [True, "left", "he"]],
+                      f"Language setup: picking Arabic sets no alignment (left); a project's own right alignment is "
+                      f"kept for that language and dropped on a change of language ({got})")
+            else:
+                check(False, "the page has pick() and alignOf() where the self-test looks for them")
+    else:
+        print("not run: node is not installed (the page script's syntax check)")
     st, raw = req("POST", "/tx/group", {"op": "format", "items": [[1, "a\nb"], [2, "c"]]})
     txt = json.loads(raw)["text"]
     st2, raw = req("POST", "/tx/group", {"op": "parse", "text": "noise\n" + txt})
@@ -1700,6 +1827,45 @@ def selftest(iso: Optional[str]) -> int:
         prv = json.loads(raw) if raw else {}
         check(st == 200 and str(prv.get("png", "")).startswith("data:image/png;base64,"),
               f"POST /tx/preview ({st} {str(prv)[:120]})")
+        # the Try-it box and the line preview draw joined letters when letters touch is on
+        import txtarget as tt
+        afont = tt._find_font("Arial.ttf", "SFArabic.ttf", "GeezaPro.ttc", "NotoSansArabic-Regular.ttf")
+        if afont:
+            import struct as _st
+
+            def png_w(url):
+                return _st.unpack(">I", base64.b64decode(url.split(",", 1)[1])[16:20])[0]
+            word = "\u0645\u0631\u062d\u0628\u0627 \u0628\u0643\u0645"
+            got = {}
+            for name, tgt in (("on", {"code": "ar", "font": afont}), ("off", {"code": "ar", "font": afont, "tight": False})):
+                st, raw = req("POST", "/tx/target-preview", {"iso": iso, "target": tgt, "text": word, "face": "font1"})
+                got[name] = json.loads(raw) if st == 200 else {}
+                st, raw = req("POST", "/tx/preview", {"id": edit["id"], "text": word, "target": tgt, "language": "ar"})
+                got[name + "-row"] = json.loads(raw) if st == 200 else {}
+            w = {k: png_w(v["pngs"][0]) if v.get("pngs") else 0 for k, v in got.items()}
+            check(got["on"].get("tight") is True and got["off"].get("tight") is False
+                  and 0 < w["on"] < w["off"] and 0 < w["on-row"] < w["off-row"],
+                  f"Try it and the line preview draw Arabic narrower with letters touch on ({w})")
+        else:
+            print("not run: no Arabic font found for the letters-touch preview check")
+        # Try it and the line preview draw added Latin letters at the size of the game font they are for
+        lfont = tt._find_font("Arial.ttf", "Helvetica.ttc", "DejaVuSans.ttf", "NotoSans-Regular.ttf", "Verdana.ttf")
+        if lfont:
+            got = {}
+            for name, tgt in (("fit", {"code": "pl", "font": lfont}),
+                              ("named", {"code": "pl", "font": lfont, "px": 21, "baseline": 20})):
+                for gface in ("font0", "font1"):
+                    st, raw = req("POST", "/tx/target-preview", {"iso": iso, "target": tgt, "text": "Zażółć xłx", "face": gface})
+                    got[name, gface] = (json.loads(raw).get("pngs") or [""])[0] if st == 200 else ""
+            st, raw = req("POST", "/tx/preview", {"id": edit["id"], "text": "Zażółć xłx", "target": {"code": "pl", "font": lfont},
+                                                  "language": "pl"})
+            rowp = json.loads(raw) if st == 200 else {}
+            check(all(v.startswith("data:image/png") for v in got.values()) and got["fit", "font0"] != got["named", "font0"]
+                  and str(rowp.get("png", "")).startswith("data:image/png"),
+                  "Try it draws added Polish letters for font0 at font0's size (not the picture a named 21 px gives), "
+                  "and the line preview draws them too")
+        else:
+            print("not run: no Latin font found for the added-letter preview check")
     srv.shutdown()
     print("selftest", "passed" if ok else "FAILED")
     return 0 if ok else 1

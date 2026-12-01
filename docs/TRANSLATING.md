@@ -39,7 +39,7 @@ The full reference, with every detail, is
 | **A computer** | Windows, macOS or Linux. |
 | **Python** | Only if you run the kit from its source instead of the app: version 3.9 or newer, from [python.org](https://www.python.org/downloads/). On Windows, tick **Add Python to PATH** in the installer. |
 | **Free disk space** | About 9 GB for each disc you build. (On a Mac, building next to the original image takes almost no space.) |
-| **An emulator** | [PCSX2](https://pcsx2.net/), to look at your translation in the game. |
+| **An emulator** | [PCSX2](https://pcsx2.net/), the PS2 emulator, to look at your translation in the game. |
 | **Internet, once** | Only from the source: the first start downloads three small helper packages. |
 
 ## 2. Start the editor
@@ -122,7 +122,7 @@ English name or its own name). Each language shows one of three labels:
 | Label | Meaning |
 |---|---|
 | **ready** | The game's own font already has every letter you need. Nothing else to do. French, Spanish, German, Italian, Portuguese and many more. |
-| **a few letters from a font** | The game lacks a few letters (for example Polish ą ę ł). The editor draws them from a font on your computer. |
+| **a few letters from a font** | The game lacks a few letters (for example Polish ą ę ł). The editor draws them from a font on your computer, at the size of the game's own letters. |
 | **new script · font** | The game has none of the letters (Russian, Greek, Arabic, Hindi, Chinese…). The editor draws all of them from a font on your computer. |
 
 When a font is needed, the editor lists the fonts on your computer that
@@ -222,6 +222,11 @@ Some facts worth knowing:
 * **Story and field dialogue** can be any length on the disc, and the
   game wraps long field lines by itself. The limit is the box on screen.
   One message can never be more than 1,021 bytes (the editor stops you).
+  All the lines of one scene together have a limit too: the scene's
+  script file may not pass 184,320 bytes. The biggest scene on the disc
+  has about 12,500 bytes left, most scenes have far more. If a scene
+  goes over, **Build** stops, names the scene and says by how many
+  bytes. Shorten some lines of that scene.
 * **Names of items, skills and enemies** sit in narrow columns. The
   width shown is the widest English name in that list. Keep to it.
 * **Save-screen place names, key items, plug-ins, casino text and enemy
@@ -315,7 +320,7 @@ that group by hand. The numbers count the untranslated lines, so they
 shift when you do.
 
 **Spreadsheets.** With **Advanced** on, the Bulk menu can export the
-whole project as a TSV file (open it in Excel, LibreOffice or Google
+whole project as a TSV file (a plain-text table; open it in Excel, LibreOffice or Google
 Sheets) and import it again. Each line carries its own id, so this is
 the safest way for long work outside the editor.
 
@@ -335,9 +340,18 @@ Chinese, Japanese and many more: 382 languages are listed.
 * **Right-to-left languages** (Arabic, Hebrew, Persian…) are put in the
   right order when you build. A colour code in the *middle* of a
   right-to-left line is refused; put the coloured words on their own
-  line.
+  line. Lines start at the left edge of the window, as the English lines
+  do. With **Advanced** on, Set up… has a box *right-align dialogue*.
+  Leave it off unless you test the result: the setup shows a caution
+  beside it.
+* **Joining letters touch.** In Arabic, N'Ko, Syriac and the other
+  scripts whose letters join, the editor makes joined letters meet in the
+  game. You do not have to do anything. Letters that do not join, such as
+  alef, dal, reh and waw, keep a small gap. With **Advanced** on, Set up…
+  has a box *letters touch (joining scripts)* to switch this off.
 * **The battle screen** uses a tiny font. Arabic letters cannot join
-  there and complex characters look cramped.
+  there and complex characters look cramped. Letters in the text of a mail
+  cannot join either: the game draws each one in its own small box.
 * **Window titles** (the small ribbons) only have A–Z and 0–9.
 
 **Movies** have no subtitle text to translate: the words are part of the
@@ -379,12 +393,15 @@ picture. They are handled separately; see [SUBTITLES.md](SUBTITLES.md).
 
 **Known gaps** (being worked on):
 
-* Persian words that need the zero-width non-joiner (as in می‌روم) are
+* Persian words that need the zero-width non-joiner (an invisible
+  character that stops two letters from joining, as in می‌روم) are
   refused by the checker for now.
 * The editor's builds are checked by reading the disc back. They have
-  not yet been played from start to end in the emulator. (The older
-  command-line tools have: Hindi, Georgian, Arabic and Amharic text has
-  been seen running in the game.)
+  not yet been played from start to end in the emulator. An Arabic and a
+  N'Ko build have been seen in the game as far as the load screen, the
+  first cutscene and the first field window. (With the older command-line
+  tools, Hindi, Georgian, Arabic and Amharic text has been seen running
+  in the game.)
 
 If you are stuck, open an issue on the kit's GitHub page. Say what you
 clicked, and copy the exact message.

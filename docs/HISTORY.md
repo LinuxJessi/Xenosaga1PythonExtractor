@@ -1,8 +1,12 @@
 # Historical context — what this disc records about Monolith Soft, 2002
 
+This page tells the story around the disc: who made the game, who the
+names in its folders may belong to, and what the leftovers say about the
+studio in 2002.
+
 The extraction is more than assets: it's a snapshot of a young studio's
-working practices, frozen at mastering time (2002-12-02). This page gives
-the context for reading it. Disc-derived facts are verifiable with this
+working practices, frozen when the disc was mastered (2002-12-02). This
+page gives the context for reading it. Disc-derived facts are verifiable with this
 kit; external history is sourced inline, with confidence noted where the
 public record is thin.
 
@@ -29,9 +33,11 @@ by Sugiura, published by Namco.
 Episode I was a first game in a deeper sense too, and the disc shows it:
 an in-house engine (`xgl*` graphics layer), an experimental Java scripting
 system ([JAVA.md](JAVA.md)), staff work folders published straight to
-retail, and an unstripped executable. By Episode III (2006) all of this
+retail, and an unstripped executable (the program still carries the
+names of its functions). By Episode III (2006) all of this
 had been professionalized away — stripped binaries, asset-type
-directories, a proprietary cutscene VM. Episode I is the one disc where
+directories, a proprietary cutscene VM (the studio's own script
+interpreter). Episode I is the one disc where
 the scaffolding shipped.
 
 ## The subtitle

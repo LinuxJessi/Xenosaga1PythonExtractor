@@ -405,13 +405,14 @@ def lex_truecolor_rects(lex: bytes) -> list[tuple[int, int, int, int]]:
         model = lexmod.parse_lex(lex)
     except Exception:
         return []
-    # only the 0xFF UV encoding (canvas-coordinate rects: the character
-    # hair sheets); the 0x0A family used by map models gives texel-space
-    # rects that mis-scale here (MC_SYU01's skyline became noise), and the
-    # 0x7F eyelash sheets are 4bpp, not CT32
+    # every material lex.py calls true colour (TEX0 PSM 0 with no CLUT): its
+    # rect is in canvas coordinates whichever CLAMP mode it uses.  The map
+    # rects that used to mis-scale here (MC_SYU01's skyline became noise)
+    # were PSMT8 materials with a CLUT at CBP 2040-2047, whose palette byte
+    # is 0xFF too; lex.py now tells them apart by PSM.  The 0x7F eyelash
+    # sheets are flagged, they are an alpha strip
     return [(m.umin, m.umax, m.vmin, m.vmax, m.uv_type == 0x7F) for m in model.materials
-            if m.true_color and m.has_texture and m.umax > m.umin
-            and m.uv_type in (0xFF, 0x7F)]
+            if m.true_color and m.has_texture and m.umax > m.umin]
 
 
 def _lex_header_materials(lex: bytes) -> list[tuple[int, int, int, int, int, int]]:

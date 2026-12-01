@@ -1,5 +1,18 @@
 # Doing it by hand: Pink KOS-MOS with no kit at all
 
+**What this page is.** This page shows what the kit saves you from. It
+walks through making KOS-MOS's hair pink with no kit at all, using only
+general tools (a hex editor, Python, an image editor and PCSX2, the PS2
+emulator). It is for the curious and for people who want to learn how
+game files are taken apart. To actually recolour her hair, use the app's
+**Recolor KOS-MOS's hair** card ([MODDING.md](MODDING.md)).
+
+**What's here:** fourteen steps, from looking at the disc image (a copy
+of your game disc as one file) for the first time, through finding the
+hidden index and decoding the compressed texture, to editing the colours,
+putting everything back, finding the other eleven copies of the texture
+and checking the result in the game.
+
 A thought experiment: this repo, `pinkhair.py`, `arx.py`, `toc.py` — none of it
 exists. You have a disc image, a hex editor, Python, GIMP, and PCSX2. This is
 the actual command-by-command, format-by-format path from "blank ISO" to
@@ -272,7 +285,7 @@ one). Three places to look, in order, because different textures use
 different sources: (1) a dedicated palette tile inside the same `.xtx`, (2)
 the paired 3D model (`.lex`) file's per-material palette pointer — parse its
 mesh headers, find a `pal`/`pal2` byte pair, and convert that to canvas
-coordinates with the bit-math in [FORMATS.md](FORMATS.md#lex-models), (3) for
+coordinates with the bit-math in [FORMATS.md](FORMATS.md#lex-models-lexpy--geometry-materials-skin-weights--via-xenotool), (3) for
 menu/UI textures with no model at all, scan unused canvas corners for a
 16×16 block that looks like a palette (capped distinct-color count, plausible
 alpha). Validate any candidate before trusting it — a wrong-but-plausible

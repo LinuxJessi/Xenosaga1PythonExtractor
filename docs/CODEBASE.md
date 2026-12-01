@@ -1,5 +1,19 @@
 # How the code is organized
 
+**What this page is.** This page is for people who want to read or
+change the kit's own Python code. It explains which file does what and
+where to start. You do not need it to use the kit; the
+[README](../README.md) and [BROWSING.md](BROWSING.md) cover that.
+
+**What's here**
+
+* The two rules the code follows, and a picture of how the parts stack.
+* The modules that read the disc, extract, convert and mod, layer by
+  layer.
+* The app and the command line, and the research scripts.
+* Where to start reading for a given goal, and how changes are checked.
+* What each later update (translation, editor, dialogue, motion) added.
+
 A tour of the codebase for someone who has never seen it — what each module
 does, how they stack, and where to start reading when you want to change
 something. Byte-level format details live in [FORMATS.md](FORMATS.md); the
@@ -236,6 +250,9 @@ Not wired into the GUI; run directly when digging:
 | translate menu and battle words | `ovltext.py` (the overlays), then [SCRIPTS.md](SCRIPTS.md) § 2b; battle bars: `statfont.py`, § 2c |
 | subtitle a movie in any script | [SUBTITLES.md](SUBTITLES.md), then `subs.py` (`CueRenderer`, `encode_es_overlay`) |
 | decompile cutscene logic | [JAVA.md](JAVA.md), then `evt.py` |
+| read the dialogue in order | [DIALOGUE.md](DIALOGUE.md), then `dialogue.py` (`walk_code`, `reading_order`) |
+| write an edited texture back | [MODDING.md](MODDING.md) §9, then `teximport.py` (`explain`, `encode`) |
+| see what text the kit reaches | `python cli.py text-coverage --scan`, then `coverage.py` |
 | add a command end-to-end | [MODDING.md](MODDING.md) §7 (the four touch points) |
 | trust but verify | `cli.py cmd_verify`, plus the checklist in [MODDING.md](MODDING.md) §8 |
 
@@ -302,6 +319,14 @@ previews without the game.
 volume, `chains.py` chain 2, `textpack.py` the `.uml` growth rules and
 EUC-JP.
 
+A sector number the game reads is the console's, which is 16 more than
+the image's from layer 1 on. `iso9660.IsoImage.lsn_of` and `sector_of`
+convert; `chains.ChainReader`, `repack.ChainWriter`, `patch_iso` and
+`relocate_fs_file` use them (FORMATS.md, *Sector numbers from layer 1
+on*). `repack.console_read` and `console_read_file` find an object from
+the raw volume descriptors alone; the write path and the self-tests
+compare the two (`python3 repack.py selftest` needs no disc).
+
 **`ovltext.py`** — the third text tree: the C strings inside the code
 overlays `OV01`-`OV12` and the boot ELF (tech names, "End", "Menu",
 item and skill descriptions, the field menu's labels). `Overlay` parses
@@ -365,6 +390,46 @@ JSON, retail id, TSV and numbered-paste formats. **`txserver.py`** /
 **`txbuild.py`** — the build: retail-id check, validate all, clone to
 `OUT.partial`, apply, font fix, read back, rename.
 
+## Dialogue, coverage, texture import, bidi (November 2026, second pass)
+
+Four things the Episode II and III kits had and this one lacked.
+
+**`dialogue.py`** — transcripts of what the scripts draw, in script
+order ([DIALOGUE.md](DIALOGUE.md)). `class_methods` lists a class file's
+methods with their bytecode; `walk_code` turns one method into events
+(string loads, `String[]` fields built and loaded, `jumpEvent` / `jumpCF`
+/ `streamPlay` / flag calls with their integer arguments, branch and
+`switch` landings); `analyse` joins that with `txfam_evt`'s knowledge of
+which call draws which argument and who speaks; `read_planners` and
+`reading_order` walk the scene jump graph; `export` writes the tree. It
+imports `txfam_evt` and `txcodec` (the translation editor's readers)
+rather than repeating them, so the transcripts and the editor agree on
+what is dialogue.
+
+**`coverage.py`** — `text-coverage`: one row per text source, counted
+with the tools' own code, and `scan`, which measures the prose no tool
+lists ([MODDING.md](MODDING.md) §10).
+
+**`teximport.py`** — `texture-import` ([MODDING.md](MODDING.md) §9).
+`explain` decodes a sheet through `browse.decode_xtx` and attributes
+every pixel to a palette tile, a true-colour pixel or a blanked tile;
+`encode` writes an edited picture as index changes and decodes the result
+again before accepting it; `sweep` finds byte-identical copies in other
+objects; `run` writes through `repack.patch_iso` into a `.part` copy,
+reads every object back, then renames. `verify_roundtrip` is the proof on
+real sheets. The canvas helpers are `statfont.xtx_canvas` / `xtx_store`.
+**`pngread.py`** is the Episode II kit's PNG reader, unchanged (every
+colour type, depth, filter and interlace; numpy).
+
+**`langpack.py`'s bidi pass** is now the Unicode Bidirectional Algorithm
+(UAX #9), the same `bidi_levels` and `reorder` as the Episode III kit:
+the paragraph's embedding levels are resolved character by character
+(W1-W7, N0 with paired brackets, N1-N2, I1-I2) before the text is
+wrapped, L1 and L2 are applied per line, and brackets and angle quotes
+are mirrored (L4). A target-script token with right-to-left content is
+split into one shaped run per bidi class (`_target_runs`), so a run never
+straddles two levels. `langpack.selftest()` holds the fixed cases.
+
 ## Motion (November 2026)
 
 **`fcv.py`** — the motion packs ([MOTION.md](MOTION.md)). `parse_fpk` /
@@ -411,3 +476,25 @@ Before, face vertices were bound to the armature's root and stayed put.
 **`docs/gallery/make_gif.py`** (Pillow) make the front-page GIFs; the
 commands are at the end of MOTION.md. They are not part of the kit's
 requirements.
+
+### Maps, and how `lex.py` reads a material (2026-11-21)
+
+**`lex._uv_rect`** reads a material's 16 bytes at mesh header +0x130 as a
+GS `CLAMP` register (wrap mode per axis, then the rectangle), and
+**`lex._material`** takes the pixel format from the `TEX0` register at
++0x120 (`LexMaterial.psm`); `true_color` needs both the all-ones palette
+address and pixel format 0. **`lex._emit_batch`** tells the upload layouts
+apart by size (format 0x10 with V alone or with a normal, the single
+four-row upload, format 0x30). **`LexMesh.uv_texels`** marks a mesh whose
+coordinates are canvas texels. **`lex._tiled_materials`** finds the
+materials that repeat past their rectangle, and `to_glb` gives each a
+cropped image (`_png_pixels` reads the atlas back, `_png_rgba` writes the
+crop) and a repeating sampler. `browse.lex_truecolor_rects` no longer
+filters by the material's first byte.
+
+**`selftest._models_synthetic`** pins the register reading without a disc;
+**`selftest._maps`** converts three maps from the disc and counts.
+
+**`docs/gallery/render_gallery.py`** (Blender, from the Episode III kit)
+and **`docs/gallery/make_maps.sh`** make the environment pictures in
+`docs/images/gallery/`; neither is part of the kit's requirements.

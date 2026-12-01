@@ -1,5 +1,18 @@
 # Xenosaga Episode I — Arabic translation: implementation spec
 
+**What this page is.** This is an older planning document, kept for the
+record. It was written as a hand-off for whoever would build Arabic
+support, before that support existed. Much of it has since been built,
+and an Arabic line has been seen in the running game. If you want to translate into Arabic, read
+[TRANSLATING.md](TRANSLATING.md) (the translation editor) or
+[SCRIPTS.md](SCRIPTS.md) (the command line) instead; where this page and
+those disagree, those are right.
+
+**What's here:** why Arabic is harder than a Latin-alphabet language
+(direction, joining letters, missing letters, spacing), where the game
+keeps its text, how its font works, the build pipeline as it was planned,
+the work packages, a list of traps, and code snippets.
+
 > **Status (2026-10-14):** WP-1 (font format), WP-3 (class rewriter +
 > FL00 rebuilder) and the build-time transform of WP-4 are implemented:
 > `font.py`, `evttext.py`, `glyphs.py`, `langpack.py`. The current

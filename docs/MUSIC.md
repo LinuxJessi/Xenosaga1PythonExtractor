@@ -1,19 +1,61 @@
 # The music of Xenosaga Episode I — how it works, and what the disc told us
 
-Xenosaga Episode I does not stream its music. The orchestral score by
-Yasunori Mitsuda is *sequenced*: the disc carries note data (`.SMD`) and
-instrument banks of sampled orchestra (`.SWD`), and a driver on the PS2's
-sound processor plays them live, the way a MIDI file plays against a
-SoundFont. This kit turns those files back into MIDI, SoundFont 2 and
-rendered WAV/FLAC — and because Monolith shipped the driver with its
-debug symbols intact, everything below is read from the game's own code,
-not guessed.
+This page shows you how to get the game's soundtrack, voices and sound
+effects out as files you can play, and tells the story of how the music
+was worked out.
 
-```sh
-python cli.py extract --iso GAME.iso --out OUTDIR         # once
-python cli.py music-export --dump OUTDIR/dump --out OUTDIR/browse/music
-python cli.py browse --out OUTDIR --kinds banks,battle_audio,audio
-```
+## In short
+
+* The battle music and the other sequenced pieces are not stored as
+  recordings. They are stored as notes plus recorded instrument sounds,
+  and the PS2 plays them live, the way a MIDI file (notes for a
+  synthesiser) plays through a SoundFont (a set of recorded instrument
+  sounds).
+* The kit plays those notes back the way the PS2 does and writes each
+  piece as a WAV and FLAC you can listen to. It also gives you the MIDI
+  and SoundFont files, so you can remix the music or play it through
+  another synthesiser.
+* Voices, cutscene sound mixes (some with music in them) and battle
+  shouts are real recordings. The kit writes them as WAV files.
+* Of the 115 note files on the disc, ten are real music: Battle1,
+  LastBattle, Escape!, U.M.N. Mode and the jingles, several of them in
+  more than one copy. The other 105 are tiny ambience stubs, which is why
+  the field maps are so quiet.
+* Hear it first: [Battle 1, rendered from the sequenced music](media/battle1-excerpt.mp3)
+  (15 s), [a voice line from the streamed cutscene audio](media/voice-line-excerpt.mp3)
+  (8 s), [a string of battle shouts](media/battle-shouts-excerpt.mp3).
+
+## Step by step
+
+1. **Unpack the disc** once. In the app: **Extract assets**. From a
+   terminal:
+
+   ```sh
+   python cli.py extract --iso GAME.iso --out OUTDIR         # once
+   ```
+
+2. **Render the music.** In the app: **Render the soundtrack (sequenced
+   BGM)**, then **Render music**. It takes a few minutes, because it scans
+   every instrument bank on the disc. From a terminal:
+
+   ```sh
+   python cli.py music-export --dump OUTDIR/dump --out OUTDIR/browse/music
+   ```
+
+   This writes a MIDI, a SoundFont and a WAV/FLAC for each piece to
+   `OUTDIR/browse/music/`.
+3. **Get the voices and sound effects.** In the app: **Convert for
+   browsing** with **Voice audio**, **Sound banks** and **Battle audio**
+   ticked. From a terminal:
+
+   ```sh
+   python cli.py browse --out OUTDIR --kinds banks,battle_audio,audio
+   ```
+
+   This writes the instrument samples, the battle shouts and the voice
+   streams as WAV files.
+
+## What you get
 
 | Output | What it is |
 |---|---|
@@ -24,9 +66,28 @@ python cli.py browse --out OUTDIR --kinds banks,battle_audio,audio
 | `browse/battle_audio/` | the battle voice / sound-effect banks, 1,502 sample WAVs |
 | `browse/audio/` | the streamed stereo voice/ambience/cutscene streams as WAV |
 
-The MIDI, SoundFonts and renders are derived from the disc's own data.
-They are for your own use; regenerate them from your own copy of the game
+The MIDI, SoundFonts and renders are made from the disc's own data.
+They are for your own use. Make them from your own copy of the game
 rather than sharing them.
+
+## How it works
+
+Xenosaga Episode I does not stream its music. The orchestral score by
+Yasunori Mitsuda is *sequenced*: the disc carries note data (`.SMD`) and
+instrument banks of sampled orchestra (`.SWD`), and a driver on the PS2's
+sound processor plays them live, the way a MIDI file plays against a
+SoundFont. This kit turns those files back into MIDI, SoundFont 2 and
+rendered WAV/FLAC — and because Monolith shipped the driver with its
+debug symbols intact, everything below is read from the game's own code,
+not guessed.
+
+The commands in one place:
+
+```sh
+python cli.py extract --iso GAME.iso --out OUTDIR         # once
+python cli.py music-export --dump OUTDIR/dump --out OUTDIR/browse/music
+python cli.py browse --out OUTDIR --kinds banks,battle_audio,audio
+```
 
 ## Three audio systems on one disc
 

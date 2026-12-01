@@ -57,7 +57,11 @@ scene window's 480 px (``TWIN_SCENE_WIDTH``) as a guide. Choice rows
 (``Menu.addItem``) must keep their number of lines: one line is one choice.
 Every edit is rebuilt from the RETAIL container (``evttext.rebuild``) and
 all containers go into the output ISO with one
-``repack.patch_iso(..., grow=True)``.
+``repack.patch_iso(..., grow=True)``. A container that outgrows its place
+on the disc is moved to the end of the image (``repack.py`` has the sector
+rule). One wall stays: the game reads a scene's container whole into
+0x2D000 bytes (``SCRIPT_ROOM``), so ``container_problems`` refuses a
+bigger one and names the scene.
 
     python3 txfam_evt.py selftest --iso RETAIL
     python3 txfam_evt.py rows --iso RETAIL [--out rows.json]
@@ -675,6 +679,13 @@ def _encode(row: dict, text: str) -> bytes:
 MSG_TEXT_LIMIT = 0x400 - 3
 # MSG_convert copies a tag body into ``char bracket[256]`` (``label(`` + X + ``)``)
 LABEL_LIMIT = 256 - len("label()") - 1
+# SCRIPT_init (SLUS_204.69 0x261348: ``lui 2`` / ``ori 0xd000``) sets 0x2D000
+# bytes aside for each of the two scene scripts in memory, one after the
+# other, and loadScriptCD / loadScriptCD2 read the .evt file whole into that
+# room with xglCdReadFile, rounded up to sectors. Nothing checks the size.
+# The disc's largest is SCE03003D.evt, 171,810 bytes. Read from the
+# executable; an oversize container has not been tried in the game.
+SCRIPT_ROOM = 0x2D000
 
 
 def label_problems(name: bytes) -> List[str]:
@@ -802,6 +813,29 @@ def build_containers(retail_iso: str, edits: Dict[str, str]) -> Dict[Tuple[int, 
     return out
 
 
+def _oversize(blobs: Dict[Tuple[int, str], bytes]) -> List[str]:
+    out = []
+    for (chain, path), blob in sorted(blobs.items()):
+        over = len(blob) - SCRIPT_ROOM
+        if over > 0:
+            out.append(f"scene {_stem(path)} (chain {chain}, {path}): its script file would be "
+                       f"{len(blob):,} bytes, {over:,} over the {SCRIPT_ROOM:,} bytes the game "
+                       f"reads one scene's script into. Shorten the lines of this scene by "
+                       f"{over:,} bytes or more")
+    return out
+
+
+def container_problems(edits: Dict[str, str], retail_iso: str) -> List[str]:
+    """One line for each container the edits would make bigger than the
+    game's room for a scene's script (``SCRIPT_ROOM``); empty = fine. Works
+    on the whole edit set, so it is the build's check, not a row's. The
+    edits must already pass ``validate``."""
+    try:
+        return _oversize(build_containers(retail_iso, edits))
+    except et.EvtTextError as ex:
+        return [f"evt rebuild failed: {ex}"]
+
+
 def apply(out_iso: str, retail_iso: str, edits: Dict[str, str], log=print) -> List[str]:
     """Write every evt edit into ``out_iso`` in place (a fresh clone of
     retail). Validates first; on any error raises TxBuildError and writes
@@ -826,8 +860,14 @@ def apply(out_iso: str, retail_iso: str, edits: Dict[str, str], log=print) -> Li
     if not blobs:
         say("evt: no changed lines")
         return msgs
-    from repack import patch_iso
-    reports = patch_iso(out_iso, blobs, verbose=False, grow=True)
+    over = _oversize(blobs)
+    if over:
+        raise tc.TxBuildError("evt: nothing written:\n  " + "\n  ".join(over))
+    from repack import RepackError, patch_iso
+    try:
+        reports = patch_iso(out_iso, blobs, verbose=False, grow=True)
+    except RepackError as ex:
+        raise tc.TxBuildError(f"evt: write failed: {ex}")
     moved = 0
     for r in reports:
         if r.relocated_lba is not None:
@@ -1140,9 +1180,37 @@ def selftest(iso_path: str, scratch: Optional[str] = None) -> int:
     expect(len(verr) == len(bad_names), f"validate refuses bad speaker names and over-long lines: "
                                         f"{sorted(set(bad_names) - set(verr))}")
 
+    # the game's room for one scene's script: a container over it is refused
+    import repack
+    big_key = max(retail_data, key=lambda k: len(retail_data[k]))
+    big_rows = [r for r in cand if parse_id(r["id"])[:2] == big_key and r["cat"] == CAT_CUT]
+    room = SCRIPT_ROOM - len(retail_data[big_key])
+    over_edits: Dict[str, str] = {}
+    for k, r in enumerate(big_rows):
+        over_edits[r["id"]] = _translate(r, k, long=True)
+        if sum(len(v.encode("utf-8")) for v in over_edits.values()) > room + 4000:
+            break
+    expect(not validate(over_edits), "each long line of the largest container is valid on its own")
+    probs = container_problems(over_edits, iso_path)
+    expect(len(probs) == 1 and _stem(big_key[1]) in probs[0] and "over the 184,320 bytes" in probs[0]
+           and "Shorten the lines of this scene" in probs[0],
+           f"a container over the game's script room is refused by name: {probs}")
+    expect(not container_problems(edits, iso_path), "the sample's containers fit the script room")
+    print(f"script room: {big_key[1]} is {len(retail_data[big_key]):,} bytes of {SCRIPT_ROOM:,}; "
+          f"{len(over_edits)} long lines put it over: {probs[0][:150] if probs else None}")
+
     scratch_dir = Path(scratch or tempfile.gettempdir())
     clone = scratch_dir / "txfam_evt_selftest.iso"
     try:
+        _clone(iso_path, clone)
+        try:
+            apply(str(clone), iso_path, over_edits, log=None)
+            expect(False, "apply raises on a container over the script room")
+        except tc.TxBuildError as ex:
+            expect(_stem(big_key[1]) in str(ex), "apply names the scene that is over the script room")
+        expect(os.path.getsize(clone) == os.path.getsize(iso_path)
+               and repack.read_entry(str(clone), *big_key) == retail_data[big_key],
+               "nothing written when a container is over the script room")
         # refuse to write while invalid
         _clone(iso_path, clone)
         try:
@@ -1157,6 +1225,36 @@ def selftest(iso_path: str, scratch: Optional[str] = None) -> int:
         t_apply = time.time() - t2
         print(f"apply: {len(edits)} edits in {t_apply:.2f} s; {msgs[-1]}")
         expect(any("relocated to sector" in m for m in msgs), "long line container relocated")
+        # a moved container must be where the console looks for it: the TOC
+        # sector is the console's count (16 ahead of the image on layer 1)
+        import repack
+        from toc import SECTOR
+        isoc = IsoImage(str(clone))
+        moved = []
+        try:
+            for chain in (0, 1, 2):
+                writer, entries, _ = repack._load_chain(isoc.mm, isoc, chain)
+                for e in entries:
+                    if e.byte_offset >= writer.total:
+                        at = writer._spans(e.byte_offset, e.size)[0][0] // SECTOR
+                        moved.append((chain, e.path, e.sector, at, writer.toc_lba))
+            l1 = isoc.layer1_lsn
+        finally:
+            isoc.close()
+        expect(moved and all((c, p) in {(r[0], r[1]) for r in
+                                        (parse_id(k)[:2] for k in edits)} for c, p, *_ in moved),
+               f"moved containers are edited ones: {moved}")
+        retail_end = os.path.getsize(iso_path) // SECTOR
+        for chain, path, sector, at, toc_lba in moved:
+            want = at - toc_lba + (16 if l1 is not None and chain != 2 else 0)
+            expect(at >= retail_end and sector == want,
+                   f"{path}: appended at image sector {at} (retail ends at {retail_end}), TOC "
+                   f"sector {sector} = {at} + {want - (at - toc_lba)} - TOC file's {toc_lba}")
+            expect(repack.console_read(str(clone), chain, path)
+                   == repack.read_entry(str(clone), chain, path),
+                   f"{path}: the console's sector arithmetic finds the moved container")
+        print(f"moved: {len(moved)} container(s); TOC sectors in the console's count "
+              f"(layer 1 from {l1}); the console's arithmetic reads each one back")
         back = read_back(str(clone), edits)
         mism = [k for k, v in edits.items() if back.get(k) != v]
         expect(not mism, f"edited rows read back exactly ({len(mism)} differ: {mism[:2]})")

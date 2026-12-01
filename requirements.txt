@@ -11,7 +11,8 @@
 # the Python standard library, 3.9 or newer. ffmpeg (movies, FLAC) is a
 # program, bundled under tools/ in the app; see packaging/.
 #
-# The music renderer (ssd_render.py: `cli.py music-export`, WAV/FLAC):
+# The music renderer (ssd_render.py: `cli.py music-export`, WAV/FLAC) and the
+# texture importer (teximport.py, pngread.py: `cli.py texture-import`):
 numpy>=1.24
 # Required for translations into letters the disc's fonts never had (the
 # translation editor's new-script targets, txtarget.py; `cli.py lang scan`,

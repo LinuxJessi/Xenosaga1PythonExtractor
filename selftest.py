@@ -35,7 +35,8 @@ MODULES = (
     "iso9660", "chains", "toc", "arx", "carve", "evt", "evt_unpack", "class_map",
     "repack", "textpack", "evttext", "ovltext", "font", "glyphs", "langpack",
     "statfont", "subs", "ssd", "ssd_render", "lex", "browse", "pinkhair",
-    "pseudoloc", "dump_symbols", "region", "fcv",
+    "pseudoloc", "dump_symbols", "region", "dialogue", "coverage", "pngread", "teximport",
+    "fcv",
     "txcodec", "txlangs", "txtarget", "txsource", "txspeakers", "txbackup",
     "txproject", "txcatalog", "txfam_umn", "txfam_evt", "txfam_ovl", "txfam_fix",
     "txbuild", "txeditor_page", "txserver", "gui",
@@ -194,6 +195,87 @@ def _motion_synthetic(r: _Run) -> None:
            _quiet(lambda: fcv.selftest(None)))
 
 
+def _models_synthetic(r: _Run) -> None:
+    """A model's material fields are GS register values; the three ways the
+    reader once got them wrong on maps are pinned here without a disc."""
+    import lex
+
+    def clamp(wms, wmt, a, b, c, d):
+        return (wms | wmt << 2 | a << 4 | b << 14 | c << 24 | d << 34).to_bytes(8, "little") + bytes(8)
+
+    def tex0(psm, cbp):
+        return (16 << 14 | psm << 20 | 10 << 26 | 9 << 30 | cbp << 37).to_bytes(8, "little") + bytes(8)
+    got = [lex._uv_rect(clamp(2, 2, 904, 911, 352, 383)),      # REGION_CLAMP: min..max
+           lex._uv_rect(clamp(3, 3, 127, 128, 15, 112)),       # REGION_REPEAT: mask, origin
+           lex._uv_rect(clamp(3, 2, 63, 512, 128, 255))]       # one of each
+    want = [(904, 912, 352, 384, True), (128, 256, 112, 128, True), (512, 576, 128, 256, True)]
+    r.check(got == want, "models: a material's rectangle is read as a GS CLAMP register"
+            + ("" if got == want else f" (got {got})"))
+    paletted = lex._material(clamp(2, 2, 0, 63, 0, 63), tex0(0x13, 2044), b"")
+    true_colour = lex._material(clamp(2, 2, 0, 63, 0, 63), tex0(0, 16383), b"")
+    r.check(not paletted.true_color and true_colour.true_color,
+            "models: a PSMT8 material with its CLUT at CBP 2044 is not taken for true colour")
+
+
+def _maps(iso_path: str, usa: bool) -> None:
+    """Three maps of the disc convert whole: the Durandal bridge (second
+    upload of four floats, CLUTs at CBP 2040-2047), a U.M.N. room (every
+    batch one upload) and a map with vertex-format-0x30 meshes."""
+    import browse
+    import lex
+    from repack import read_entry
+    want = {"MC_DYU04": (553, 19981), "MC_UMN02": (277, 13517), "MC_KUK12": (129, 11738)}
+    for stem, counts in want.items():
+        data = read_entry(iso_path, 0, f"map\\{stem}.lex")
+        model = lex.parse_lex(data)
+        got = (len([m for m in model.meshes if m.triangles]), model.triangle_count)
+        print(f"  {stem}: {got[0]} meshes, {got[1]:,} triangles, {len(model.warnings)} warnings")
+        assert not model.warnings, f"{stem}: {model.warnings[:2]}"
+        assert got == counts if usa else got[1] > 0, f"{stem}: {got}, expected {counts}"
+        if stem != "MC_DYU04":
+            continue
+        # every textured triangle sits inside its material's rectangle
+        SW, SH = model.tex_size or (1024, 512)
+        out = total = 0
+        for mesh in model.meshes:
+            ku, kv = (2, 2) if mesh.uv_texels else (SW, SH)
+            for i0, i1, i2, mat in mesh.triangles:
+                lm = model.materials[mat]
+                if not lm.has_texture:
+                    continue
+                lo_u, hi_u, lo_v, hi_v = lex._mat_rect(lm)
+                total += 1
+                out += not (all(lo_u - 1.5 <= mesh.uvs[i][0] * ku <= hi_u + 1.5 for i in (i0, i1, i2))
+                            and all(lo_v - 1.5 <= mesh.uvs[i][1] * kv <= hi_v + 1.5 for i in (i0, i1, i2)))
+        print(f"  {stem}: {total - out:,} of {total:,} textured triangles inside their rectangle")
+        assert total and out * 1000 <= total, f"{stem}: {out} of {total} triangles off their texture"
+        dec = browse.decode_xtx(read_entry(iso_path, 0, f"map\\{stem}.xtx"), [data])
+        assert dec is not None and (dec[0], dec[1]) == (1024, 512), f"{stem}.xtx: {dec and dec[:2]}"
+        glb = lex.to_glb(model, browse.png_bytes(dec[0], dec[1], dec[2]), (dec[0], dec[1]), name=stem)
+        assert glb[:4] == b"glTF"
+        print(f"  {stem}: atlas {dec[0]} x {dec[1]}, .glb {len(glb):,} bytes")
+
+
+def _repack_synthetic(r: _Run) -> None:
+    import repack
+    r.step("repack: grown objects and a grown file on hand-made one- and two-layer images are "
+           "where the console reads them", _quiet(repack.selftest))
+
+
+def _reading_synthetic(r: _Run) -> None:
+    import coverage
+    import dialogue
+    import langpack
+    import pngread
+    import teximport
+    r.step("langpack: right-to-left ordering (UAX #9 levels, whole lines)", _quiet(langpack.selftest))
+    r.step("dialogue: the bytecode walk on a hand-made method", _quiet(lambda: dialogue.selftest(None)))
+    r.step("text-coverage: prose pattern and span checks", _quiet(lambda: coverage.self_test(None)))
+    r.step("pngread: every PNG colour type, depth, filter and interlace", _quiet(pngread.self_test))
+    r.step("texture-import: a hand-made sheet (no-op, exact and nearest edits, refusals)",
+           _quiet(lambda: teximport.self_test(None)))
+
+
 def _editor_synthetic(r: _Run) -> None:
     import txbackup
     import txcatalog
@@ -291,6 +373,19 @@ def _disc(r: _Run, iso_path: str, full: bool, scratch: Optional[str]) -> None:
            "skeletons, solved chains land on their targets, KOS-MOS's hair and Jr.'s coat "
            "stay clear of the body", _quiet(lambda: fcv.selftest(iso_path)))
 
+    r.step("models: three maps convert whole, textured, every triangle on its texture",
+           _quiet(lambda: _maps(iso_path, region.info(iso_path).build == "usa")))
+
+    import coverage
+    import dialogue
+    import teximport
+    r.step("dialogue: transcripts, reading order, every line the editor offers is placed",
+           _quiet(lambda: dialogue.selftest(iso_path)))
+    r.step("text-coverage: the report counts this disc", _quiet(lambda: coverage.self_test(iso_path)))
+    r.step("texture-import: sheets of this disc write back, explain, and take a test edit"
+           + (" (a sample of 120)" if full else " (a sample of 12)"),
+           _quiet(lambda: teximport.verify_roundtrip(iso_path, limit=120 if full else 12)))
+
     if region.info(iso_path).build != "usa":
         # the editor's rows are keyed to the USA disc (txsource.py); on another
         # build these checks would test the wrong thing
@@ -333,7 +428,8 @@ def self_test(iso: Optional[str] = None, full: bool = False, scratch: Optional[s
     print("--- without a disc", flush=True)
     _imports(r)
     for part in (_arx_synthetic, _text_synthetic, _font_synthetic, _music_synthetic, _region_synthetic,
-                 _motion_synthetic, _editor_synthetic):
+                 _motion_synthetic, _models_synthetic, _repack_synthetic, _reading_synthetic,
+                 _editor_synthetic):
         try:
             part(r)
         except Exception as e:

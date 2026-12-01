@@ -1,7 +1,13 @@
 # Finds, easter eggs, and what the disc says about Monolith Soft
 
-Everything below is on the retail USA disc (SLUS-20469) and reproducible
-from a clean extraction with this kit. Paths are relative to `out/`.
+This page collects the odd, funny and revealing things found on the
+disc while building the kit: developers' folders left in place, debug
+tools inside the cutscenes, comments in Japanese, and what they say about
+how the game was made.
+
+Everything below is on the retail USA disc (SLUS-20469) and you can find
+it yourself after a clean extraction with this kit. Paths are relative to
+`out/`.
 
 ## The disc is organized by *person*, not by asset type
 
@@ -45,7 +51,8 @@ someone got a namespace and no flags).
 
 ## The TOC filler is a signature
 
-The unused tail of each binary table-of-contents file is filled with the
+The game keeps an index of its files, a table of contents (TOC). The
+unused tail of each binary table-of-contents file is filled with the
 string `MONOLITHSOFT Xenosaga Episode.1` repeated end to end, phase-locked
 to the file offset. It's simultaneously charming and a perfectly good
 end-of-entries sentinel — this kit actually uses it as one.
@@ -187,7 +194,7 @@ scripters' working notes inline, in Japanese:
 ## The PS2 HDD support nobody used
 
 A 2003 USA release ships the full PS2 hard-disk and **network adapter**
-IOP driver stack: `DEV9.IRX`, `HDD.IRX`, `PFS.IRX`, `ATAD.IRX`, and
+driver stack (IOP modules, programs for the PS2's input/output chip): `DEV9.IRX`, `HDD.IRX`, `PFS.IRX`, `ATAD.IRX`, and
 `SMAP.IRX` (the Ethernet driver), plus `hdd.res`/`hddi.bin` resources and
 `TitleHddInstall*` functions in the OV02 overlay. This is PlayStation BB
 plumbing — the Japanese HDD ecosystem — kept alive in a region where the
@@ -197,7 +204,8 @@ See [HISTORY.md](HISTORY.md) for context.
 ## An unstripped retail executable
 
 Not an easter egg, but the biggest gift on the disc: `SLUS_204.69` and all
-five overlays shipped with **full ELF symbol tables** — 8,100+ named
+five overlays shipped with **full ELF symbol tables** (the names the
+programmers gave every piece of code) — 8,100+ named
 functions (`xgl*` graphics layer, `Java_xeno_*` script bridge, `Poker*` in
 the casino overlay, `TitleHddInstall*`…). Episode III shipped stripped;
 Episode I forgot. Combined with the Java layer's `SourceFile`/

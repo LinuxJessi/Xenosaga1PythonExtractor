@@ -25,7 +25,8 @@ module turns that into a patched copy of the retail image in one pass:
      pair and the engine draws a 5 px stub); patch the fonts same-size;
   6. re-read every edited row from the clone with the family readers,
      compare it to the text that was asked for, and check that no two
-     objects of any chain (or ISO9660 file) overlap;
+     objects of any chain (or ISO9660 file) overlap and that every moved
+     object is where the console's sector arithmetic looks for it;
   7. rename ``OUT.partial`` to ``OUT``.
 
 Only an untouched image can be the base: an image whose TOC already points
@@ -247,6 +248,41 @@ def layout_problems(iso_path: str) -> Tuple[int, List[str]]:
     return relocated, problems
 
 
+def console_problems(iso_path: str) -> List[str]:
+    """Objects moved past their chain's end, and plain files moved past the
+    end of layer 0, that the console's own sector arithmetic
+    (``repack.console_read``) would not read as the kit's readers do. On a
+    dual-layer disc a sector number at or past layer 1's first is 16 more
+    than the image's, and both computations must apply that. This is a
+    cross-check of the two; that the bytes at that address are the new ones
+    is what the read-back of every edited row proves. Empty = fine."""
+    from chains import CHAINS
+    from iso9660 import IsoImage
+    import repack
+    iso = IsoImage(iso_path)
+    moved: List[Tuple[int, str, bytes]] = []
+    files: List[Tuple[str, int, bytes]] = []
+    try:
+        parts = {n for names in CHAINS.values() for n in names}
+        for chain in CHAINS:
+            writer, entries, _ = repack._load_chain(iso.mm, iso, chain)
+            for e in entries:
+                if e.byte_offset >= writer.total and e.size:
+                    moved.append((chain, e.path, writer.read(e.byte_offset, e.size)))
+        l1 = iso.layer1_lsn
+        for name, f in iso.files.items():
+            if name not in parts and not f.is_dir and f.size and not f.layer \
+                    and l1 is not None and f.lba >= iso.layer2_base:
+                files.append((name, f.layer, bytes(iso.read_file(name))))
+    finally:
+        iso.close()
+    out = [f"chain{c} {p}: moved, and not where the game would read it"
+           for c, p, data in moved if repack.console_read(iso_path, c, p) != data]
+    out += [f"{n}: moved, and not where the game would read it"
+            for n, layer, data in files if repack.console_read_file(iso_path, n, layer) != data]
+    return out
+
+
 def _take_lock(out: Path) -> Path:
     """Create ``OUT.lock`` holding our pid; refuse while another live build
     holds it (a lock left by a dead process is taken over)."""
@@ -438,6 +474,16 @@ def _build_validated(retail: Path, out: Path, partial: Path, overwrite: bool, pr
                          + "\n".join(lines[:200])
                          + (f"\n  ... and {len(lines) - 200} more" if len(lines) > 200 else ""))
 
+    # what only the whole edit set can show: a scene's script file bigger
+    # than the game's room for it (txfam_evt.SCRIPT_ROOM)
+    whole: List[str] = []
+    for fam, mod in mods.items():
+        if hasattr(mod, "container_problems"):
+            whole += mod.container_problems(per[fam], str(retail))
+    if whole:
+        raise BuildError(f"{len(whole)} scene(s) cannot be built; nothing was written:\n  "
+                         + "\n  ".join(whole[:50]))
+
     if "ovl" in mods and hasattr(mods["ovl"], "warnings"):
         for rid, ws in sorted(mods["ovl"].warnings(per["ovl"], str(retail)).items()):
             for w in ws:
@@ -536,6 +582,7 @@ def _build_locked(retail: Path, out: Path, partial: Path, overwrite: bool, per, 
                     problems.append(f"{file} @{va:x}: the battle byte table does not read back")
         _reloc, overlaps = layout_problems(str(partial))
         problems += [f"layout: {x}" for x in overlaps]
+        problems += [f"layout: {x}" for x in console_problems(str(partial))]
         if problems:
             raise BuildError(f"{len(problems)} row(s) did not read back as written:\n  "
                              + "\n  ".join(problems[:50]))
@@ -696,6 +743,43 @@ def selftest(iso: str, scratch: Optional[str] = None) -> int:
         relocated, overlaps = layout_problems(str(out))
         if overlaps:
             fail(f"output layout overlaps: {overlaps[:3]}")
+        if not relocated:
+            fail("the three long field lines did not move their container")
+        lost = console_problems(str(out))
+        if lost:
+            fail(f"moved objects the console would not find: {lost[:3]}")
+        # the rule before 2026-11-30 (TOC sector = image sector - TOC file's)
+        # cannot pass: without the 16 the kit reads what the game would read,
+        # 16 sectors early, and the edited rows do not read back
+        import repack
+        from iso9660 import IsoImage
+        g_chain, g_path = evt.parse_id(grow[0]["id"])[:2]
+        old_rule = work / "old-rule.iso"
+        clone(Path(str(out)), old_rule, quiet)
+        iso_o = IsoImage(str(old_rule))
+        try:
+            writer, entries, toc_base = repack._load_chain(iso_o.mm, iso_o, g_chain)
+            e = repack._find(entries, g_path)
+            past = e.byte_offset >= writer.total
+            at = writer._spans(e.byte_offset, e.size)[0][0] // repack.SECTOR
+            toc_lba = writer.toc_lba
+        finally:
+            iso_o.close()
+        if not past or e.sector != at + 16 - toc_lba:
+            fail(f"{g_path}: TOC sector {e.sector}, expected image sector {at} + 16 - {toc_lba}")
+        with open(old_rule, "r+b") as fh:
+            fh.seek(toc_base + e.fields_off)
+            fh.write((e.sector - 16).to_bytes(3, "little"))
+        try:
+            back = evt.read_back(str(old_rule), [r["id"] for r in grow])
+            caught = any(back.get(r["id"]) != edits[r["id"]] for r in grow)
+        except Exception:
+            caught = True
+        if not caught:
+            fail("a moved container with the old TOC sector still reads back")
+        print(f"moved objects: {relocated}, each where the console reads it; {g_path} at image "
+              f"sector {at} has TOC sector {e.sector} (+16); with the old rule's sector its "
+              f"rows do not read back")
         if relocated:
             # a project with no retail id passes the id check: the layout check stops it
             txproject.save(str(bad_path), dict(project, retail_id=""))
@@ -715,7 +799,8 @@ def selftest(iso: str, scratch: Optional[str] = None) -> int:
         print(f"build: {summary['edits']} edits, fonts {summary['fonts']}, {summary['seconds']} s")
         print(json.dumps({k: v for k, v in summary.items() if k != "out"}))
     finally:
-        for p in (out, Path(str(out) + ".partial"), proj, work / "bad.json", work / "again.iso"):
+        for p in (out, Path(str(out) + ".partial"), proj, work / "bad.json", work / "again.iso",
+                  work / "old-rule.iso"):
             if p.exists():
                 p.unlink()
         try:

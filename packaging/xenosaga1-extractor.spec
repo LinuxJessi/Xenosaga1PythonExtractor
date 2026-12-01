@@ -81,6 +81,9 @@ HIDDEN = ["arx", "browse", "carve", "chains", "evt", "iso9660", "toc",
           "txtarget", "txlangs", "txsource", "txspeakers", "txbackup",
           # self-test and the modules only it (or browse, lazily) imports
           "selftest", "region", "lex", "evt_unpack", "class_map", "dump_symbols",
+          # dialogue / text-coverage / texture-import: imported inside their
+          # cli.py commands (teximport and pngread need numpy)
+          "dialogue", "coverage", "teximport", "pngread",
           # motion: imported inside cli.py model / motion and by browse
           "fcv",
           "numpy"]
