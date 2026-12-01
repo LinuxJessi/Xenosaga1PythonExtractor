@@ -2,7 +2,7 @@
 REM Xenosaga I Extractor — Windows double-click launcher.
 REM Starts the local GUI on a free port and opens your browser.
 REM Installs the kit's Python packages (requirements.txt: numpy, fonttools,
-REM uharfbuzz) for this user the first time they are missing (or into a
+REM uharfbuzz, zstandard) for this user the first time they are missing (or into a
 REM kit-local .venv when that Python refuses user installs).
 
 setlocal
@@ -25,15 +25,15 @@ if not defined PY (
 
 REM A kit-local virtual environment made by an earlier run (see below) wins.
 if exist ".venv\Scripts\python.exe" (
-    ".venv\Scripts\python.exe" -c "import numpy, fontTools, uharfbuzz" >nul 2>nul
+    ".venv\Scripts\python.exe" -c "import numpy, fontTools, uharfbuzz, zstandard" >nul 2>nul
     if not errorlevel 1 (
         set "PY=.venv\Scripts\python.exe"
         goto run
     )
 )
-%PY% -c "import numpy, fontTools, uharfbuzz" >nul 2>nul
+%PY% -c "import numpy, fontTools, uharfbuzz, zstandard" >nul 2>nul
 if not errorlevel 1 goto run
-echo Installing the kit's Python packages ^(numpy, fonttools, uharfbuzz^) for this user...
+echo Installing the kit's Python packages ^(numpy, fonttools, uharfbuzz, zstandard^) for this user...
 %PY% -m pip install --user -r requirements.txt
 if not errorlevel 1 goto run
 REM A Python that refuses user installs ^(PEP 668 "externally-managed-environment",

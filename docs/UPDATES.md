@@ -2,6 +2,25 @@
 
 Newest first: what changed, why, and what it means for you.
 
+## 2026-12-01 — Play in PCSX2: see a line in the game
+
+* **▶ In game** on a line (and **▶ Play in PCSX2…** in the Build drawer)
+  starts PCSX2 on your patched disc at a checkpoint near that line; when
+  the project changed since the last build, Build runs first. Checkpoints
+  are PCSX2 save states from your own retail disc: record them while you
+  play (PINE on; one per new map), take one on demand, or import PCSX2's
+  own slots. The kit picks the newest checkpoint from just before the
+  line's scene was in memory and brings a copy of it up to date with the
+  patched disc. [TRANSLATION-EDITOR](TRANSLATION-EDITOR.md#play-in-pcsx2).
+* Recording can be started together with PCSX2: it waits while the BIOS
+  starts instead of stopping.
+* **New requirement: `zstandard`** (PCSX2 compresses its states with it).
+  The launchers install it on the next start; with your own Python, run
+  `python -m pip install -r requirements.txt`.
+* Checked so far against save states (memory read back), not yet by
+  playing a line on screen; the same feature was seen working in the
+  Episode II and III kits.
+
 ## 2026-11-30 — a moved cutscene container plays: the 16 sectors of layer 1
 
 **What went wrong.** When a translation made a scene's script container

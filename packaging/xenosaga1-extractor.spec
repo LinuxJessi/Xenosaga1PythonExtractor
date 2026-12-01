@@ -79,6 +79,8 @@ HIDDEN = ["arx", "browse", "carve", "chains", "evt", "iso9660", "toc",
           "txcodec", "txcatalog", "txproject", "txserver", "txeditor_page",
           "txbuild", "txfam_umn", "txfam_evt", "txfam_ovl", "txfam_fix", "pseudoloc",
           "txtarget", "txlangs", "txsource", "txspeakers", "txbackup",
+          # Play in PCSX2 (txserver imports it per request; cli.py tx-play)
+          "playtest", "zstandard",
           # self-test and the modules only it (or browse, lazily) imports
           "selftest", "region", "lex", "evt_unpack", "class_map", "dump_symbols",
           # dialogue / text-coverage / texture-import: imported inside their
@@ -100,7 +102,9 @@ if importlib.util.find_spec("numpy") is None:
     raise SystemExit("numpy is not installed in the build environment: "
                      "python -m pip install -r requirements.txt")
 
-for _pkg in ("fontTools", "uharfbuzz"):
+# zstandard reads and writes PCSX2 save states (playtest.py: Play in PCSX2),
+# REQUIRED like the others; it is a compiled extension, collected whole.
+for _pkg in ("fontTools", "uharfbuzz", "zstandard"):
     if importlib.util.find_spec(_pkg) is None:
         raise SystemExit(f"{_pkg} is not installed in the build environment: "
                          f"python -m pip install -r requirements.txt")

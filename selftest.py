@@ -39,13 +39,14 @@ MODULES = (
     "fcv",
     "txcodec", "txlangs", "txtarget", "txsource", "txspeakers", "txbackup",
     "txproject", "txcatalog", "txfam_umn", "txfam_evt", "txfam_ovl", "txfam_fix",
-    "txbuild", "txeditor_page", "txserver", "gui",
+    "txbuild", "txeditor_page", "txserver", "playtest", "gui",
 )
 
 # The packages in requirements.txt, by import name. All required.
 REQUIREMENTS = (("numpy", "music rendering (ssd_render.py)"),
                 ("fontTools", "glyph outlines for new scripts (glyphs.py)"),
-                ("uharfbuzz", "text shaping for new scripts (glyphs.py, langpack.py)"))
+                ("uharfbuzz", "text shaping for new scripts (glyphs.py, langpack.py)"),
+                ("zstandard", "PCSX2 save states for Play in PCSX2 (playtest.py)"))
 
 _REQ_HINT = "install the requirements: python -m pip install -r requirements.txt"
 
@@ -286,6 +287,8 @@ def _editor_synthetic(r: _Run) -> None:
     r.step("translation editor: catalog shape (txcatalog)", _quiet(lambda: txcatalog.selftest(None)))
     r.step("translation editor: every server route on a socket, fake catalog (txserver)",
            _quiet(lambda: txserver.selftest(None)))
+    import playtest
+    r.step("translation editor: Play in PCSX2, synthetic save states (playtest)", _quiet(playtest.selftest))
 
 
 # ---------------------------------------------------------------------------

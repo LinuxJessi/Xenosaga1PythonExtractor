@@ -310,6 +310,97 @@ game's fonts actually draw:
 A build of a few dozen strings takes about 11 seconds, most of it
 validation.
 
+## Play in PCSX2
+
+**▶ In game** (on a line) and **▶ Play in PCSX2…** (in the Build drawer)
+start PCSX2 on the patched disc at a *checkpoint* near the line, so you see
+the translation in the game in a few seconds instead of playing up to it.
+When the project changed since the last build, Build runs first and PCSX2
+starts when it is done (`playtest.py`; `cli.py tx-play`). Ported from the
+Episode III kit.
+
+**A scene line needs no checkpoint at all.** A scene script belongs to the
+scene list that names it: `scene\cf0210.txt` has `loadmap MC_VOK21` and
+`script ST0210`, so `scene\ST0210.evt` plays in map 36 (`MC_VOK21`; a map's
+number is its place in the game's `maptbl`). The game starts every scene the
+same way: New Game's `Title` (0xA00E18 in OV02) runs `TitleGameInit`, puts
+the opening's scene id (0x100003E8, `ev1000.txt`) in
+`GameLoopState.current_event_id` and returns `Game` (0x01245C58: OV01,
+0x245C58), which hands that id to `Java_xeno_util_Runtime_jump_sub`; it reads
+the scene list, loads the map and the script (`GameResourceLoad`,
+`command_loadmap`, `command_script` in the decomp's `main/res_get_path.c`).
+Play boots the patched disc and, over PINE while the logos play, writes a
+15-instruction "TitleGameInit, scene id = the line's, return Game" over
+`Title`'s entry, so the title is skipped and the game starts at the line's
+scene, in its map, from the beginning; the panel says how many lines of the
+scene come before yours. Starting `Game` loads OV01 over the title overlay,
+which drops the change by itself. Every line's facts say where Play lands for
+it ("In game"), scene groups in the tree carry a ▶, and
+[LOAD-POINTS](LOAD-POINTS.md) lists all 373 load points (map, scene file,
+scene list, lines, speakers, first line) for planning. A line Play takes
+there without a checkpoint is one whose scene list enters a map and that no
+checkpoint shows from just before its scene.
+Not yet seen in PCSX2: the addresses and the stub are checked against the
+USA disc and a field state's memory (scene 210 in map 36), not on screen.
+
+**Checkpoints** are PCSX2 save states taken on your own retail disc. They stay
+on your computer, in `PCSX2 checkpoints/` next to the retail image, and are
+never part of a patch (a state holds the game's code). Three ways to make them,
+all in the **Play** panel:
+
+* **Record while playing.** Turn on PINE in PCSX2 (*Settings → Advanced →
+  Enable PINE*), start the game, press *Record*, and play. The kit saves a
+  checkpoint each time a new map has settled. The map number is
+  `GameLoopState.map_no`, a 16-bit value at `0x3386D0` (the symbol table puts
+  `GameLoopState` at 0x338680; the decomp's `MapChange2` and `MapGetName`
+  use +0x50); its name (`MC_VOK21`…) comes from the game's own `maptbl`. It
+  saves through PCSX2's slot 10 and copies the file into the library.
+* **Checkpoint now**: one checkpoint, wherever you are.
+* **Import from PCSX2**: the states you saved with PCSX2's own slots (F1) for
+  this game.
+
+**Which checkpoint.** A state holds the game's memory as it was, with the
+retail text that was loaded at that moment, so a state alone never shows a new
+translation. For the line you test, the kit looks for its text in each
+checkpoint's memory, in the order they were taken, and picks the newest
+checkpoint *without* it that comes right before one *with* it: the place just
+before the scene loads. From there you play on, and the game reads the scene
+from the patched disc. When every checkpoint already has it, the newest is used
+and the new text is swapped in where that is safe (below). You can also pick a
+checkpoint yourself (*▶ here*) or boot the patched disc from the start.
+
+**What is brought up to date** in a copy of the checkpoint (the checkpoint
+itself is never changed):
+
+| what | how |
+|---|---|
+| the three TOCs (XENOSAGA.00 / .10 / .20) | their entries sit in memory verbatim (at 0xA80000, 0xAA9140 and 0xAAAD80 in all ten USA states read; the filler after them is not kept) and the game finds every file through them; the patched disc's sectors and sizes are written over them, so a grown file is read whole and from its new place |
+| the boot executable and the overlays (`ovl:` rows) | each changed run, where memory still holds the retail bytes; an overlay only while it is the one loaded (its first 4 KB are in memory at its address: OV01, OV02, OV10, OV11 and OV12 share 0x9FF000 onwards) |
+| a text file already in memory | the whole file, when memory holds it verbatim with the rest of its last disc sector after it, or it sits in a buffer the symbols name (`EvtItemTbl` for `evtitem.dat`, `thinkBuf` for a battle-quote file, the card game's data buffer); else each changed run of the same length whose surroundings are found exactly once, all of a file's runs or none (a longer string also changes its length field, and that alone would leave the file disagreeing with itself) |
+
+**Scene scripts** (`.evt`) are never verbatim in memory: the game reads a scene
+into one of two 184,320-byte buffers (0xB37590 and 0xB64590) and turns every
+offset in it into an address in place. Their strings stay byte for byte, so a
+scene whose changed lines all keep their length is swapped; one with a longer
+line also has new offsets, and is listed. A file already in
+memory whose new text is longer is left as it was, and the panel says which:
+leave the area and come back (the game then reads it from the patched disc),
+or record a checkpoint before that scene.
+
+**PCSX2 versions.** PCSX2 refuses a state whose format changed between
+versions. The library keeps the version that made each checkpoint and skips the
+others in the automatic choice (they are marked ⚠ in the panel).
+
+Measured, 2026-11-30, PCSX2 v2.9.175 on macOS: the retail disc booted, a
+checkpoint taken over PINE at the start (map 0), then Play for a scene line
+of the French demo project: PCSX2 loaded the rewritten state on the patched
+copy, kept running, and the game's memory held the patched XENOSAGA.00 and
+XENOSAGA.10 entries (all six changed runs, read back over PINE). On ten older
+states (PCSX2 v2.7, so only read, not loaded) the rewrite also put the grown
+OV01 strings, their 313 moved references and `evtitem.dat` in place. Nothing
+was looked at on screen; a checkpoint from before a translated scene was not
+played through yet.
+
 ## Target languages
 
 `txtarget.py` decides how each target language is drawn (`python3

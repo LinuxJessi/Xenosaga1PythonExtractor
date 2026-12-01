@@ -116,7 +116,8 @@ def main() -> int:
         )
 
     for mod, why in (("numpy", "the music renderer"), ("fontTools", "new scripts: glyph outlines"),
-                     ("uharfbuzz", "new scripts: shaping")):
+                     ("uharfbuzz", "new scripts: shaping"),
+                     ("zstandard", "Play in PCSX2: save states")):
         try:
             __import__(mod)
         except ImportError:

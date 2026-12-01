@@ -19,6 +19,8 @@ Usage:
     python cli.py text-import --iso GAME.iso --text TEXTDIR --out MODDED.iso
     python cli.py tx-catalog --iso GAME.iso --out CATALOG.json
     python cli.py tx-build --project P.json --retail GAME.iso --out FR.iso [--overwrite]
+    python cli.py tx-play list|import|checkpoint|record|play --iso GAME.iso [--built FR.iso --row ID]
+                  (see a translated line in PCSX2 at a checkpoint: playtest.py)
     python cli.py subs-template --src MOVIE.pss --out MOVIE.srt [--cue-seconds 5]
     python cli.py subs-burn --src MOVIE.pss --srt MOVIE.srt --out MOVIE.dub.pss
                             [--max-bytes N]
@@ -847,6 +849,8 @@ def main() -> int:
             p.add_argument("--index", type=int, help="movie index (see layer1-list)")
             p.add_argument("--name", help="movie filename (see layer1-list)")
             p.add_argument("--file", required=True, help="replacement .pss")
+    import playtest
+    playtest.add_commands(sub)                  # tx-play: the translation editor's Play in PCSX2
     args = ap.parse_args()
     return args.fn(args)
 

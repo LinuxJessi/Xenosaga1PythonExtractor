@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Xenosaga I Extractor — Linux launcher.
 # Run: ./launch.sh   (or double-click where your file manager allows it)
-# Installs the kit's packages (requirements.txt: numpy, fonttools, uharfbuzz)
+# Installs the kit's packages (requirements.txt: numpy, fonttools, uharfbuzz, zstandard)
 # for this user the first time they are missing (or into a kit-local .venv
 # when that Python refuses user installs, PEP 668).
 set -e
@@ -17,12 +17,12 @@ if [ -z "$PY" ]; then
     echo "(e.g. sudo apt install python3) and run this launcher again."
     exit 1
 fi
-CHECK="import numpy, fontTools, uharfbuzz"
+CHECK="import numpy, fontTools, uharfbuzz, zstandard"
 # a kit-local virtual environment made by an earlier run (see below) wins
 if [ -x .venv/bin/python ] && .venv/bin/python -c "$CHECK" >/dev/null 2>&1; then
     PY=.venv/bin/python
 elif ! "$PY" -c "$CHECK" >/dev/null 2>&1; then
-    echo "Installing the kit's Python packages (numpy, fonttools, uharfbuzz) for this user..."
+    echo "Installing the kit's Python packages (numpy, fonttools, uharfbuzz, zstandard) for this user..."
     if "$PY" -m pip install --user -r requirements.txt; then
         :
     else

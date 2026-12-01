@@ -120,6 +120,7 @@ own checks.
 | **Recolour KOS-MOS's hair** | one click; the kit finds all twelve places the texture is stored | [MODDING](docs/MODDING.md) |
 | **Repaint a texture** | paint over any PNG and give it back; every copy of the picture on the disc is updated | [MODDING](docs/MODDING.md) |
 | **Translate the game** | every line in one page, checked as you type, built into a playable disc with one button; 382 languages to choose from | [TRANSLATING](docs/TRANSLATING.md) |
+| **See a line in the game** | press ▶ In game on a line: PCSX2 starts on your patched disc at a checkpoint just before that scene (checkpoints are recorded while you play) | [TRANSLATION-EDITOR](docs/TRANSLATION-EDITOR.md#play-in-pcsx2) |
 | **Use a new alphabet** | Arabic, Hindi, Georgian, Amharic… drawn into the game's own fonts, including the battle screen's; all four seen in the running game | [SCRIPTS](docs/SCRIPTS.md) |
 | **Subtitle the movies** | write subtitles in any language and any script, and burn them into the cutscene movies | [SUBTITLES](docs/SUBTITLES.md) |
 | **Read the script in order** | 10,561 lines and 1,173 choices, scene by scene, with speakers, story flags and the sound file each spoken line plays | [DIALOGUE](docs/DIALOGUE.md) |

@@ -2,7 +2,7 @@
 # Xenosaga I Extractor — macOS double-click launcher.
 # A `.command` file is auto-opened by Terminal when double-clicked in Finder.
 # Make it executable once if needed: `chmod +x launch.command`.
-# Installs the kit's packages (requirements.txt: numpy, fonttools, uharfbuzz)
+# Installs the kit's packages (requirements.txt: numpy, fonttools, uharfbuzz, zstandard)
 # for this user the first time they are missing (or into a kit-local .venv
 # when that Python refuses user installs, PEP 668).
 set -e
@@ -20,12 +20,12 @@ if [ -z "$PY" ]; then
     read -p "Press Enter to close..."
     exit 1
 fi
-CHECK="import numpy, fontTools, uharfbuzz"
+CHECK="import numpy, fontTools, uharfbuzz, zstandard"
 # a kit-local virtual environment made by an earlier run (see below) wins
 if [ -x .venv/bin/python ] && .venv/bin/python -c "$CHECK" >/dev/null 2>&1; then
     PY=.venv/bin/python
 elif ! "$PY" -c "$CHECK" >/dev/null 2>&1; then
-    echo "Installing the kit's Python packages (numpy, fonttools, uharfbuzz) for this user..."
+    echo "Installing the kit's Python packages (numpy, fonttools, uharfbuzz, zstandard) for this user..."
     if "$PY" -m pip install --user -r requirements.txt; then
         :
     else

@@ -21,3 +21,6 @@ numpy>=1.24
 # PyInstaller build bundles both.
 fonttools>=4.40
 uharfbuzz>=0.37
+# Required for the translation editor's "Play in PCSX2" (playtest.py, cli.py
+# tx-play): PCSX2 save states are zip files whose entries are zstd-compressed.
+zstandard>=0.21

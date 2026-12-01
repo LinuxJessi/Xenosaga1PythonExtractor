@@ -37,7 +37,7 @@ jobs:
 
       - name: Install PyInstaller
         # every package in requirements.txt is required: the spec and build.py
-        # stop the build when numpy, fonttools or uharfbuzz is missing
+        # stop the build when numpy, fonttools, uharfbuzz or zstandard is missing
         run: python -m pip install --upgrade pip pyinstaller -r requirements.txt
 
       # Latest BtbN GPL win64 ffmpeg -> packaging/tools/, picked up by the
@@ -90,7 +90,7 @@ jobs:
 
       - name: Install PyInstaller
         # every package in requirements.txt is required: the spec and build.py
-        # stop the build when numpy, fonttools or uharfbuzz is missing
+        # stop the build when numpy, fonttools, uharfbuzz or zstandard is missing
         run: python -m pip install --upgrade pip pyinstaller -r requirements.txt
 
       # Static arm64 ffmpeg -> packaging/tools/, bundled under tools/ in

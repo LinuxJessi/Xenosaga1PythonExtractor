@@ -1398,6 +1398,9 @@ def handle_post(handler, path: str, body_bytes: bytes, content_type: str = "") -
         return _err(handler, 400, f"body must be JSON ({exc})")
     if not isinstance(body, dict):
         return _err(handler, 400, "body must be a JSON object")
+    if path.startswith("/tx/play/"):            # Play in PCSX2: checkpoints + launch (playtest.py)
+        import playtest
+        return playtest.handle(handler, path, body)
     try:
         if path == "/tx/project":
             p = body.get("path") or ""
